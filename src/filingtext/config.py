@@ -18,6 +18,9 @@ WORKSPACE_TEXT = WORKSPACE_DIR / "text"
 WORKSPACE_OUT = WORKSPACE_DIR / "output"
 LEXICON_DIR = PACKAGE_DIR / "lexicons"
 
+# 公开部署时只开放样本演示和下载；抓取与解析在本机运行，避免多人共用一个工作区。
+DEMO_ONLY = os.environ.get("FILINGTEXT_DEMO_ONLY", "").strip().lower() in {"1", "true", "yes"}
+
 CNINFO_QUERY_URL = "http://www.cninfo.com.cn/new/hisAnnouncement/query"
 CNINFO_SEARCH_URL = "http://www.cninfo.com.cn/new/information/topSearch/query"
 CNINFO_STATIC = "https://static.cninfo.com.cn/"

@@ -32,6 +32,8 @@ python scripts/batch_parse.py --input data/raw --output data/output --ocr --ocr-
 streamlit run app/dashboard.py
 ```
 
+设置环境变量 `FILINGTEXT_DEMO_ONLY=1` 时只显示样本案例和下载，公开部署用这一模式。
+
 左侧「我的面板」可以按代码和年份抓取，或上传已有 PDF / HTML。结果写到 `data/workspace/output/`，不会改样本案例里的数字。抓取在后台跑，刷新页面还能看到进度。超过 24 份需要确认，超过 200 份用下面的脚本。已下载的原文按 SHA1 留在 `data/cache/originals/`。
 
 ```powershell
@@ -40,7 +42,7 @@ python scripts/build_factor_panel.py --codes 600519,600276,600887 --start 2022 -
 
 `data/factor_panel/output/panel_factor.dta` 用因子工作台的主键：`ticker`、`fiscal_year`、`fiscal_quarter`、`available_date`。年报的 `fiscal_quarter` 为 4。`announce_date` / `filing_date` 为巨潮公告日；`available_date` 为公告日 T+1，与东财 `NOTICE_DATE` 对齐。不要用 `fiscal_year` 单独做时点对齐。`pit_ready=0` 表示没有公告日。文本过短、边界可疑、指引句或同比长度跳变时，每千词和语气比率为空，计数仍在。
 
-版本路线见 `CHANGELOG.md`。当前是 **0.10.0**。
+版本路线见 `CHANGELOG.md`。当前是 **0.10.1**。
 
 ### 披露版本与历史时点
 
@@ -144,6 +146,21 @@ python -m filingtext.panel_api --root data/workspace/output
 `/health`、`/panel/meta`、`/panel/factor.json` 和 `/panel/factor.parquet` 只绑定在 127.0.0.1。接口不返回章节正文。
 
 同一披露版本的同一章节重复出现时，保留正文字数更长的一条参与 TF-IDF 和同比，另一条 `is_duplicate=1`。
+
+## 大样本切分验收
+
+```powershell
+python scripts/run_sample_validation.py --per-cell 25 --workers 8
+python scripts/score_sample_review.py data/validation/sample_v1/review_sheet.csv
+```
+
+抽样框是巨潮当前的 A 股名单（`frame.csv` 存一份快照）。按「板块 × 时期」分层：沪主板、深主板、创业板、科创板、北交所，乘以 2010–2014、2015–2019、2020–2024，板块开板以前的年份不抽。每格按固定种子打乱全部「公司 × 年度」，依次查询巨潮，没有年报的候选记为 `no_report` 并跳过，直到这一格接受 25 份。已退市公司不在名单里，结论只适用于现存上市公司。
+
+每份年报跑一次章节切分，再用一个只看正文「第X节」标题（旧版年报看「八、董事会报告」这类一级标题）的定位做交叉核对。两者在 1 页误差内一致记为 `agree=1`。只能定位到旧版「董事会报告」时，只检查切分结果是否落在这一章里。这个一致率不是准确率：两种方法都可能错在同一处。
+
+`review_sheet.csv` 按优先级排序：先是不一致或解析失败的行，再是无法核对的行，最后是一致的行。核对人打开 `pdf_link`，填写真实起止页 `true_mda_start` / `true_mda_end`，或者在 `mda_correct` 填 yes/no。重跑脚本不会清掉已经填写的内容。`score_sample_review.py` 只对已核对的行计分，按板块和时期给出准确率与 Wilson 95% 置信区间。
+
+`data/validation/sample_v1/` 是 0.10.1 的一次结果（种子 20261211，300 份，原文 PDF 不入库）：管理层讨论找到 297 份，风险小节找到 262 份，可交叉核对的 294 份全部一致。修规则用的就是这 300 份，所以这里的一致率偏乐观。规则定稿后换种子 20261212 另抽 120 份（`data/validation/sample_holdout/`，每格 10 份，与前者重叠 6 份）：管理层讨论找到 117 份，风险小节 96 份，可核对的 117 份中 116 份一致。两组都尚未人工核对，不能当作准确率引用。
 
 ## 验收与人工标注
 

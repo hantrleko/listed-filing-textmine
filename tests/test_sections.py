@@ -233,3 +233,60 @@ def test_risk_management_inside_mda_stays():
     assert "信用风险" in sections["risk"].text
     assert "治理结构稳定" not in sections["risk"].text
 
+def test_old_board_report_takes_whole_chapter():
+    text = """第三节 会计数据和业务数据摘要
+本期营业收入和净利润均较上年有所增长，具体见下表所列示的主要数据。
+第四节 董事会报告
+一、管理层讨论与分析
+报告期内公司营业收入保持增长，主营业务稳步推进，市场份额继续提升。
+二、公司未来发展的展望
+公司可能面对的风险包括原材料价格波动风险和市场竞争加剧的风险。
+第五节 重要事项
+本段属于重要事项，不应进入董事会报告的切分结果。
+"""
+    mda = split_sections(text, "CN")["mda"].text
+    assert "原材料价格波动风险" in mda
+    assert "本段属于重要事项" not in mda
+
+
+def test_bank_numbered_chapter_stops_before_governance():
+    text = """5 讨论与分析
+5.1 经营环境
+报告期内本行营业收入稳定增长，资产质量保持稳定，资本充足率符合监管要求。
+5.2 风险管理
+本行持续健全全面风险管理体系，信用风险和市场风险整体可控。
+6 环境、社会和公司治理信息
+6.1 绿色金融
+本段属于环境、社会和公司治理信息，不应进入讨论与分析。
+"""
+    mda = split_sections(text, "CN")["mda"].text
+    assert "信用风险和市场风险整体可控" in mda
+    assert "不应进入讨论与分析" not in mda
+
+
+def test_varied_risk_headings_and_same_level_items():
+    text = """第四节 董事会报告
+一、管理层讨论与分析
+报告期内公司营业收入保持增长，主营业务稳步推进，市场份额继续提升。
+（五）对公司未来发展战略和经营目标的实现产生不利影响的风险因素分析
+（一）原材料价格波动的风险
+原材料价格大幅波动会影响公司毛利率水平。
+（二）市场竞争加剧的风险
+行业新进入者增多导致竞争加剧。
+（六）其他
+本段不属于风险小节。
+第五节 重要事项
+重要事项正文。
+"""
+    risk = split_sections(text, "CN")["risk"].text
+    assert "原材料价格大幅波动" in risk and "行业新进入者增多" in risk
+    assert "本段不属于风险小节" not in risk
+
+
+def test_single_risk_item_is_not_a_risk_heading():
+    from filingtext.sections import _parse_cn_line
+
+    assert _parse_cn_line("1、新产品开发所面临的风险") is None
+    assert _parse_cn_line("（四）2015年面临的风险")[0] == "risk"
+    assert _parse_cn_line("公司面临的风险和应对措施。") is None
+

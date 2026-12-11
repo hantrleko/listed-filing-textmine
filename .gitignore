@@ -10,6 +10,7 @@ data/cache/
 data/workspace/
 data/workspace.lock
 data/validation/raw/
+data/validation/sample_raw/
 data/validation/text/
 data/validation/output/
 data/samples/*.pdf

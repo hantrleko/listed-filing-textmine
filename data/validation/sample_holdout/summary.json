@@ -1,0 +1,868 @@
+{
+  "app_version": "0.10.1",
+  "code_sha256": "14635336344c935a40cb5e2da86d93a5d5defacee0716b1b9bf8c693859c5177",
+  "frame_sha256": "496005fa35b0c10cc69d66cb2cdaeceecc5da68638886a4e28665e854c6de440",
+  "seed": 20261212,
+  "years": [
+    2010,
+    2024
+  ],
+  "per_cell": 10,
+  "design": "板块 × 时期等量分层；格内按固定种子打乱全部公司—年度，没有年报的候选跳过。名单为巨潮当前 A 股，不含已退市公司。",
+  "note": "heading_check_agree 是与独立标题定位的一致率，不是准确率。准确率要用人工核对表计算（scripts/score_sample_review.py）。",
+  "attempts": {
+    "accepted": 120,
+    "no_report": 105
+  },
+  "overall": {
+    "n_reports": 120,
+    "parse_fail": 1,
+    "mda_found": {
+      "n": 120,
+      "k": 117,
+      "rate": 0.975,
+      "ci95": [
+        0.9291,
+        0.9915
+      ]
+    },
+    "risk_found": {
+      "n": 120,
+      "k": 96,
+      "rate": 0.8,
+      "ci95": [
+        0.7196,
+        0.8618
+      ]
+    },
+    "risk_confirmed_absent": 0,
+    "heading_check_agree": {
+      "n": 117,
+      "k": 116,
+      "rate": 0.9915,
+      "ci95": [
+        0.9532,
+        0.9985
+      ]
+    },
+    "heading_check_unavailable": 3,
+    "heading_check_method": {
+      "mda_heading": 89,
+      "board_heading": 22,
+      "old_heading": 6,
+      "none": 3
+    }
+  },
+  "by_board": {
+    "创业板": {
+      "n_reports": 30,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 30,
+        "k": 29,
+        "rate": 0.9667,
+        "ci95": [
+          0.8333,
+          0.9941
+        ]
+      },
+      "risk_found": {
+        "n": 30,
+        "k": 24,
+        "rate": 0.8,
+        "ci95": [
+          0.6269,
+          0.9049
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 29,
+        "k": 29,
+        "rate": 1.0,
+        "ci95": [
+          0.883,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 1,
+      "heading_check_method": {
+        "mda_heading": 20,
+        "board_heading": 9,
+        "none": 1
+      }
+    },
+    "北交所": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 10
+      }
+    },
+    "沪主板": {
+      "n_reports": 30,
+      "parse_fail": 1,
+      "mda_found": {
+        "n": 30,
+        "k": 29,
+        "rate": 0.9667,
+        "ci95": [
+          0.8333,
+          0.9941
+        ]
+      },
+      "risk_found": {
+        "n": 30,
+        "k": 24,
+        "rate": 0.8,
+        "ci95": [
+          0.6269,
+          0.9049
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 29,
+        "k": 28,
+        "rate": 0.9655,
+        "ci95": [
+          0.8282,
+          0.9939
+        ]
+      },
+      "heading_check_unavailable": 1,
+      "heading_check_method": {
+        "mda_heading": 19,
+        "old_heading": 6,
+        "board_heading": 4,
+        "none": 1
+      }
+    },
+    "深主板": {
+      "n_reports": 30,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 30,
+        "k": 29,
+        "rate": 0.9667,
+        "ci95": [
+          0.8333,
+          0.9941
+        ]
+      },
+      "risk_found": {
+        "n": 30,
+        "k": 18,
+        "rate": 0.6,
+        "ci95": [
+          0.4232,
+          0.7541
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 29,
+        "k": 29,
+        "rate": 1.0,
+        "ci95": [
+          0.883,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 1,
+      "heading_check_method": {
+        "mda_heading": 20,
+        "board_heading": 9,
+        "none": 1
+      }
+    },
+    "科创板": {
+      "n_reports": 20,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 20,
+        "k": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 20,
+        "k": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 20,
+        "k": 20,
+        "rate": 1.0,
+        "ci95": [
+          0.8389,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 20
+      }
+    }
+  },
+  "by_period": {
+    "2010-2014": {
+      "n_reports": 30,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 30,
+        "k": 28,
+        "rate": 0.9333,
+        "ci95": [
+          0.7868,
+          0.9815
+        ]
+      },
+      "risk_found": {
+        "n": 30,
+        "k": 19,
+        "rate": 0.6333,
+        "ci95": [
+          0.4551,
+          0.7813
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 28,
+        "k": 27,
+        "rate": 0.9643,
+        "ci95": [
+          0.8229,
+          0.9937
+        ]
+      },
+      "heading_check_unavailable": 2,
+      "heading_check_method": {
+        "board_heading": 22,
+        "old_heading": 6,
+        "none": 2
+      }
+    },
+    "2015-2019": {
+      "n_reports": 30,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 30,
+        "k": 30,
+        "rate": 1.0,
+        "ci95": [
+          0.8865,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 30,
+        "k": 24,
+        "rate": 0.8,
+        "ci95": [
+          0.6269,
+          0.9049
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 30,
+        "k": 30,
+        "rate": 1.0,
+        "ci95": [
+          0.8865,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 30
+      }
+    },
+    "2019-2019": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 10
+      }
+    },
+    "2020-2024": {
+      "n_reports": 40,
+      "parse_fail": 1,
+      "mda_found": {
+        "n": 40,
+        "k": 39,
+        "rate": 0.975,
+        "ci95": [
+          0.8712,
+          0.9956
+        ]
+      },
+      "risk_found": {
+        "n": 40,
+        "k": 33,
+        "rate": 0.825,
+        "ci95": [
+          0.6805,
+          0.9125
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 39,
+        "k": 39,
+        "rate": 1.0,
+        "ci95": [
+          0.9103,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 1,
+      "heading_check_method": {
+        "mda_heading": 39,
+        "none": 1
+      }
+    },
+    "2021-2024": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 10
+      }
+    }
+  },
+  "by_cell": {
+    "创业板|2010-2014": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 9,
+        "rate": 0.9,
+        "ci95": [
+          0.5958,
+          0.9821
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 9,
+        "k": 9,
+        "rate": 1.0,
+        "ci95": [
+          0.7009,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 1,
+      "heading_check_method": {
+        "board_heading": 9,
+        "none": 1
+      }
+    },
+    "创业板|2015-2019": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 7,
+        "rate": 0.7,
+        "ci95": [
+          0.3968,
+          0.8922
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 10
+      }
+    },
+    "创业板|2020-2024": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 7,
+        "rate": 0.7,
+        "ci95": [
+          0.3968,
+          0.8922
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 10
+      }
+    },
+    "北交所|2021-2024": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 10
+      }
+    },
+    "沪主板|2010-2014": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 5,
+        "rate": 0.5,
+        "ci95": [
+          0.2366,
+          0.7634
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 9,
+        "rate": 0.9,
+        "ci95": [
+          0.5958,
+          0.9821
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "old_heading": 6,
+        "board_heading": 4
+      }
+    },
+    "沪主板|2015-2019": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 10
+      }
+    },
+    "沪主板|2020-2024": {
+      "n_reports": 10,
+      "parse_fail": 1,
+      "mda_found": {
+        "n": 10,
+        "k": 9,
+        "rate": 0.9,
+        "ci95": [
+          0.5958,
+          0.9821
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 9,
+        "rate": 0.9,
+        "ci95": [
+          0.5958,
+          0.9821
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 9,
+        "k": 9,
+        "rate": 1.0,
+        "ci95": [
+          0.7009,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 1,
+      "heading_check_method": {
+        "mda_heading": 9,
+        "none": 1
+      }
+    },
+    "深主板|2010-2014": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 9,
+        "rate": 0.9,
+        "ci95": [
+          0.5958,
+          0.9821
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 4,
+        "rate": 0.4,
+        "ci95": [
+          0.1682,
+          0.6873
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 9,
+        "k": 9,
+        "rate": 1.0,
+        "ci95": [
+          0.7009,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 1,
+      "heading_check_method": {
+        "board_heading": 9,
+        "none": 1
+      }
+    },
+    "深主板|2015-2019": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 7,
+        "rate": 0.7,
+        "ci95": [
+          0.3968,
+          0.8922
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 10
+      }
+    },
+    "深主板|2020-2024": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 7,
+        "rate": 0.7,
+        "ci95": [
+          0.3968,
+          0.8922
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 10
+      }
+    },
+    "科创板|2019-2019": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 10
+      }
+    },
+    "科创板|2020-2024": {
+      "n_reports": 10,
+      "parse_fail": 0,
+      "mda_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_found": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "risk_confirmed_absent": 0,
+      "heading_check_agree": {
+        "n": 10,
+        "k": 10,
+        "rate": 1.0,
+        "ci95": [
+          0.7225,
+          1.0
+        ]
+      },
+      "heading_check_unavailable": 0,
+      "heading_check_method": {
+        "mda_heading": 10
+      }
+    }
+  }
+}

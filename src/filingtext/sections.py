@@ -161,9 +161,22 @@ def _section_end(anchor: Anchor, text: str, boundaries: list[int], outline: list
         return min(chapter_end, hard_end, _foreign_chapter_cut(text, anchor.start))
     if anchor.hard:
         return min(hard_end, _foreign_chapter_cut(text, anchor.start))
-    sibling = next((pos for pos, rank in outline if pos > anchor.start and rank <= anchor.rank), None)
+    sibling = next(
+        (pos for pos, rank in outline
+         if pos > anchor.start and rank <= anchor.rank and not _risk_item_line(anchor, text, pos)),
+        None,
+    )
     end = hard_end if sibling is None else min(sibling, hard_end)
     return min(end, _foreign_chapter_cut(text, anchor.start))
+
+
+def _risk_item_line(anchor: Anchor, text: str, pos: int) -> bool:
+    """「(四)可能面对的风险」下面的各项风险常用同级甚至更高级编号（「（一）政策风险」「一、行业风险」），不是下一小节。"""
+    if anchor.section != "risk":
+        return False
+    line_end = text.find("\n", pos)
+    line = text[pos: line_end if line_end >= 0 else len(text)]
+    return "风险" in line and _outline_rank(line.strip()) != 0
 
 
 def _foreign_chapter_cut(text: str, start: int) -> int:
@@ -175,15 +188,20 @@ def _foreign_chapter_cut(text: str, start: int) -> int:
             offset += len(line)
             continue
         stripped = line.strip()
-        if (
-            stripped
-            and len(stripped) <= 48
-            and _outline_rank(stripped) is not None
-            and any(name in stripped for name in _FOREIGN_CHAPTER)
-        ):
+        rank = _outline_rank(stripped) if stripped and len(stripped) <= 48 else None
+        # 只认章级标题（第X节、一、、银行年报的「6 公司治理报告」）且以章名开头；
+        # 「4、公司治理计划」这类经营计划小标题不是新章。
+        if rank is not None and _foreign_chapter_heading(stripped, rank):
             return offset
         offset += len(line)
     return len(text)
+
+
+def _foreign_chapter_heading(stripped: str, rank: int) -> bool:
+    if not (rank <= 1 or _BARE_NUMBER_CHAPTER.match(stripped)):
+        return False
+    title = _BARE_NUMBER_CHAPTER.sub("", _CN_ENUM.sub("", stripped)).strip(" ：:.")
+    return any(title.startswith(name) for name in _FOREIGN_CHAPTER)
 
 
 def _decimal_chapter_end(text: str, start: int, chapter: str) -> int:
@@ -265,8 +283,14 @@ def _toc_slice(text: str, anchors: list[Anchor], section: str) -> tuple[str, int
     return best_text, best_pos, anchor
 
 
+_BARE_NUMBER_CHAPTER = re.compile(r"^\d{1,2}[ \t\u3000]+(?=[\u4e00-\u9fff])")
+
 _FOREIGN_CHAPTER = (
     "公司治理",
+    "环境、社会和公司治理",
+    "环境、社会及公司治理",
+    "重大事件",
+    "监事会报告",
     "财务报告",
     "财务会计报告",
     "重要事项",
@@ -289,7 +313,7 @@ def leaks_sibling_heading(body: str, rank: int) -> bool:
         found = _outline_rank(stripped)
         if found is None:
             continue
-        if any(name in stripped for name in _FOREIGN_CHAPTER):
+        if _foreign_chapter_heading(stripped, found):
             return True
         if found == 0 and _CN_HARD.search(stripped) and not any(
             key in stripped for key in ("管理层讨论", "讨论与分析", "风险")
@@ -359,7 +383,7 @@ def split_sections(text: str, market: str, form: str | None = None) -> dict[str,
             content_start = anchor.content_start
             body = text[content_start:end].strip()
             content_end = end
-        if anchor.section == "mda":
+        if anchor.section == "mda" and not (anchor.hard and not anchor.toc and _cjk_len(body) >= 800):
             rescued = _toc_slice(text, anchors, "mda")
             if rescued is not None and _cjk_len(rescued[0]) > max(800, _cjk_len(body) * 2):
                 body, content_start, anchor = rescued
@@ -447,7 +471,14 @@ def _best_anchor(group: list[Anchor], points: list[int], section: str = "") -> A
             -_anchor_span(anchor, points),
         )
 
-    return sorted(pool, key=key)[0]
+    best = sorted(pool, key=key)[0]
+    if section == "mda" and not best.hard and not best.toc:
+        # 旧版年报「第四节董事会报告」下第一条就是「一、管理层讨论与分析」，未来展望和风险在「二、」里；
+        # 取整章，否则只剩第一小节，还会被目录推页覆盖。
+        chapter = [a for a in pool if a.hard and not a.toc and 0 <= best.start - a.content_start <= 400]
+        if chapter:
+            return chapter[0]
+    return best
 
 
 def _is_weak_risk_anchor(anchor: Anchor, section: str) -> bool:
@@ -479,7 +510,7 @@ def _choose(anchors: list[Anchor]) -> tuple[list[Anchor], list[int]]:
         anchor.match_method = "body"
     hard = [a for a in body if a.hard]
     selection_points = sorted(a.start for a in (hard or body or toc))
-    sections = sorted({a.section for a in anchors})
+    sections = sorted({a.section for a in anchors} - {"chapter"})
     grouped = {section: _section_pool(body, toc, section) for section in sections}
     chosen = [_best_anchor(group, selection_points, section=section) for section, group in grouped.items() if section != "risk"]
     slice_points = sorted(a.start for a in hard) if hard else sorted(a.start for a in chosen)
@@ -517,11 +548,21 @@ def _risk_pointer_anchor(anchor: Anchor) -> bool:
     return bool(_RISK_POINTER.search(header)) and len(header) < 120
 
 
+_CN_CHAPTER_LINE = re.compile(r"^第[一二三四五六七八九十]{1,3}节\s*[\u4e00-\u9fff][^。；;，,]{1,28}$")
+
+
 def _anchors_cn(text: str) -> list[Anchor]:
     anchors: list[Anchor] = []
     offset = 0
     for line in text.splitlines(keepends=True):
         parsed = _parse_cn_line(line)
+        if parsed is None:
+            raw = line.replace("\u3000", " ").strip()
+            toc = _CN_TOC.match(raw)
+            if _CN_CHAPTER_LINE.match(raw) and not (toc and (toc.group("page") or toc.group("page2"))):
+                # 章名表以外的「第X节」（如北交所「重大事件」、旧版「监事会报告」）只当硬边界，不作为章节输出。
+                anchors.append(Anchor(section="chapter", priority=9, title=raw, start=offset,
+                                      content_start=offset + len(line), header=raw[:80], toc=False, hard=True, rank=0))
         if parsed is not None:
             section, priority, title, toc, hard, consumed, toc_page = parsed
             anchors.append(
@@ -582,9 +623,31 @@ def _parse_cn_line(line: str) -> tuple[str, int, str, bool, bool, int, int | Non
             return section, priority, title, False, _is_hard(raw), len(raw), None
     parsed = _cn_prefix(raw)
     if parsed is None:
-        return None
+        return _cn_risk_heading(raw)
     section, priority, title, toc, hard, consumed = parsed
     return section, priority, title, toc, hard, consumed, None
+
+
+_RISK_HEADING = re.compile(
+    r"风险因素|不利影响的.{0,4}风险"
+    r"|^(?:(?:公司|本公司|未来|今后|可能|生产经营中?|\d{4}\s*年度?|主要|当前)[^，。；;]{0,8})?面[临对]的.{0,8}风险"
+    r"|^(?:主要)?风险(?:分析)?(?:及(?:其)?(?:应对|对策)(?:措施)?)?$"
+    r"|^公司(?:的)?优势与风险"
+)
+
+
+def _cn_risk_heading(raw: str) -> tuple[str, int, str, bool, bool, int, None] | None:
+    """旧版和中小板年报的风险小节标题五花八门（「对公司未来发展战略…产生不利影响的风险因素」「2015年面临的风险」），
+    不在固定标题表里；只认带编号的短标题，「1、原材料价格波动的风险」这类单项风险不算。"""
+    if len(raw) > 60 or _outline_rank(raw) not in (1, 2, 3):
+        return None
+    title = _CN_ENUM.sub("", raw).strip(" ：:.。")
+    if title == "重大风险提示":
+        # 2013–2014 年创业板把风险放在会计数据一章的「四、重大风险提示」；讨论章节里另有风险小节时让位。
+        return "risk", 3, title, False, False, len(raw), None
+    if not _RISK_HEADING.search(title):
+        return None
+    return "risk", 2, title, False, False, len(raw), None
 
 
 def _cn_prefix(head: str) -> tuple[str, int, str, bool, bool, int] | None:
@@ -596,6 +659,9 @@ def _cn_prefix(head: str) -> tuple[str, int, str, bool, bool, int] | None:
         if not tail.startswith(title):
             continue
         after = base + len(title)
+        if after < len(head) and head[after] in "”\"」』。":
+            # 「…详见…“公司面临的风险和应对措施”。」折行后的引用，不是标题。
+            return None
         boundary = after >= len(head) or head[after] in " \t：:。，,；;、"
         if not boundary and len(title) < 6:
             continue

@@ -18,7 +18,7 @@ import pandas as pd
 
 from filingtext import __version__
 from filingtext.clean import CLEANING_RULES, normalize
-from filingtext.config import OUTPUT_DIR, WORKSPACE_OUT
+from filingtext.config import DEMO_ONLY, OUTPUT_DIR, WORKSPACE_OUT
 from filingtext.extract import extract_pdf, html_to_text
 from filingtext.features import (
     EN_STOP,
@@ -102,7 +102,9 @@ def main() -> None:
         " 源码与处理规则：[hantrleko/listed-filing-textmine](https://github.com/hantrleko/listed-filing-textmine)。"
     )
 
-    mode = st.sidebar.radio("开始", ["样本案例", "我的面板"], horizontal=True)
+    mode = st.sidebar.radio("开始", ["样本案例"] if DEMO_ONLY else ["样本案例", "我的面板"], horizontal=True)
+    if DEMO_ONLY:
+        st.sidebar.caption("线上版只提供样本演示和下载。抓取、上传和解析自己的样本请在本机运行，见项目 README。")
     if mode == "样本案例":
         _synthetic_banner()
     market = "CN"
@@ -942,6 +944,8 @@ def _render_memory_panel(frame: pd.DataFrame) -> None:
     if "section_status" in frame.columns and (frame["section_status"] == "absent").any():
         st.caption("标成 absent 的行已核对，年报里没有这一节。它们不进入图，每千词留空，不是强度 0。")
     st.dataframe(show, use_container_width=True, height=280)
+    columns = [c for c in show.columns if c not in {"section_text", "section_raw", "clean_log"}]
+    st.download_button("下载样本面板 CSV", show[columns].to_csv(index=False).encode("utf-8-sig"), file_name="sample_panel.csv", mime="text/csv")
 
 
 def _render_panel(out_dir: Path = OUTPUT_DIR, fallback: pd.DataFrame | None = None) -> None:

@@ -35,6 +35,8 @@ from filingtext.panel import regression_readiness
 from filingtext.parse_job import parse_text
 from filingtext.samples import SAMPLE_DOCS
 from filingtext.sections import diagnose_anchors, split_sections
+from filingtext.identity import select_versions
+from filingtext.storage import published_root
 
 COLORS = {
     "esg": "#b7e4c7",
@@ -489,10 +491,23 @@ def _show_diff(before: str, after: str, market: str, year: int) -> None:
 def _prior_workspace_text(row: dict) -> str:
     if not row or not row.get("fiscal_year") or not row.get("text_path"):
         return ""
-    current = Path(str(row["text_path"]))
-    previous = Path(str(current).replace(str(int(row["fiscal_year"])), str(int(row["fiscal_year"]) - 1)))
-    if previous.exists() and previous != current:
-        return previous.read_text(encoding="utf-8")
+    panel = published_root(WORKSPACE_OUT) / "panel.parquet"
+    if not panel.is_file():
+        return ""
+    frame = pd.read_parquet(panel)
+    eligible = frame[
+        frame["ticker"].eq(row.get("ticker")) & frame["market"].eq(row.get("market"))
+        & frame["section"].eq(row.get("section")) & frame["fiscal_year"].eq(int(row["fiscal_year"]) - 1)
+    ]
+    for key in ("report_family", "fiscal_quarter"):
+        if key in eligible and row.get(key) is not None:
+            eligible = eligible[eligible[key].eq(row[key])]
+    if row.get("available_date"):
+        eligible = eligible[eligible["available_date"].le(row["available_date"])]
+    if not eligible.empty:
+        previous = Path(str(eligible.sort_values("available_date").iloc[-1]["text_path"]))
+        if previous.is_file():
+            return previous.read_text(encoding="utf-8")
     return ""
 
 
@@ -533,6 +548,13 @@ def _render_section_diagnostics() -> None:
     from filingtext.diagnostics import section_success_table
 
     report = pd.read_csv(path)
+    from filingtext.provenance import code_fingerprint, dictionary_fingerprint
+    fresh = (
+        report.get("code_sha256", pd.Series("", index=report.index)).eq(code_fingerprint())
+        & report.get("dictionary_sha256", pd.Series("", index=report.index)).eq(dictionary_fingerprint())
+    )
+    if not fresh.all():
+        st.warning(f"验收结果中 {int((~fresh).sum())}/{len(report)} 份未绑定当前代码和词典。以下是历史记录，不代表当前版本准确率。")
     st.dataframe(section_success_table(report), hide_index=True, use_container_width=True)
     st.caption(
         "这是白酒、银行、医药各 5 家、2022–2024 年的验收集，按年份和交易所汇总，不是全 A 股。"
@@ -693,14 +715,14 @@ def _render_job_status() -> None:
         job = latest_job()
     if not job:
         return
-    status = {"queued": "排队", "running": "进行中", "done": "完成", "failed": "失败"}.get(job.get("status"), job.get("status"))
+    status = {"queued": "排队", "running": "进行中", "done": "完成", "failed": "失败", "partial": "部分完成", "cancelled": "已取消", "cancelling": "正在取消", "interrupted": "已中断"}.get(job.get("status"), job.get("status"))
     st.caption(f"最近一次抓取：{status}")
     if job.get("error"):
         st.error(str(job["error"]))
     summary = job.get("summary") or {}
-    if job.get("status") == "done" and summary:
+    if job.get("status") in {"done", "partial"} and summary:
         st.session_state["ws_message"] = (
-            f"完成：下载 {summary.get('downloaded', 0)} 份，"
+            f"{status}：可用文件 {summary.get('downloaded', 0)} 份（含缓存），"
             f"有效章节 {summary.get('n_found')} 个，公司 {summary.get('n_firms')} 家。"
             "失败的文件可再次提交，已成功的会保留。"
         )
@@ -712,8 +734,25 @@ def _render_job_status() -> None:
             use_container_width=True,
             height=180,
         )
-    if job.get("status") in {"queued", "running"} and st.button("刷新进度"):
-        st.rerun()
+    if job.get("status") in {"queued", "running", "cancelling"}:
+        if st.button("刷新进度"):
+            st.rerun()
+        if st.button("取消后台任务", disabled=job.get("status") == "cancelling"):
+            from filingtext.jobs import cancel_job
+            cancel_job(job["id"])
+            st.rerun()
+        st.caption("取消会在当前网络请求或解析步骤结束后生效；已下载文件保留。")
+    elif job.get("status") in {"failed", "partial", "cancelled", "interrupted"}:
+        contact = st.text_input("恢复美股任务的联系邮箱", key="resume_contact") if job["spec"].get("market") == "US" else ""
+        if st.button("恢复任务（复用已下载文件）"):
+            from filingtext.jobs import resume_job, spawn
+            try:
+                new_id = resume_job(job["id"])
+                spawn(new_id, edgar_contact=contact)
+                st.session_state["ws_job"] = new_id
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
 
 
 def _workspace_page() -> tuple[str, str, str, dict]:
@@ -724,10 +763,17 @@ def _workspace_page() -> tuple[str, str, str, dict]:
         _fetch_form()
     else:
         _upload_form()
-    if st.button("清空我的面板"):
+    from filingtext.jobs import active_job
+    running = active_job()
+    confirm_reset = st.checkbox("我确认清空我的面板（不影响样本案例）")
+    if st.button("清空我的面板", disabled=bool(running) or not confirm_reset):
         from filingtext.workspace import reset_workspace
 
-        reset_workspace()
+        try:
+            reset_workspace()
+        except (RuntimeError, TimeoutError) as exc:
+            st.error(str(exc))
+            return _workspace_selection()
         st.session_state.pop("ws_message", None)
         st.session_state.pop("ws_job", None)
         st.rerun()
@@ -760,14 +806,18 @@ def _fetch_form() -> None:
         forms = [choice]
     st.checkbox("下载超过 24 份时，我确认这次的数量", key="confirm_large")
     if st.button("抓取并生成面板"):
-        from filingtext.jobs import create_job, latest_job, spawn
+        from filingtext.jobs import active_job, create_job, spawn
         from filingtext.workspace import LARGE_BATCH, parse_codes
 
-        chosen = parse_codes(codes)
-        forms_n = 1
+        try:
+            chosen = parse_codes(codes)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        forms_n = 3 if forms == ["10-Q"] else 1
         estimate = len(chosen) * (end - start + 1) * forms_n
-        running = latest_job()
-        if running and running.get("status") in {"queued", "running"}:
+        running = active_job()
+        if running:
             st.warning("已有抓取任务在跑。等它结束，或点下面的刷新查看进度。")
             return
         if estimate > LARGE_BATCH and not st.session_state.get("confirm_large"):
@@ -819,7 +869,7 @@ def _upload_form() -> None:
 
 
 def _workspace_selection() -> tuple[str, str, str, dict]:
-    parquet = WORKSPACE_OUT / "panel.parquet"
+    parquet = published_root(WORKSPACE_OUT) / "panel.parquet"
     if not parquet.exists():
         return "", "CN", "annual", {}
     frame = pd.read_parquet(parquet)
@@ -829,7 +879,8 @@ def _workspace_selection() -> tuple[str, str, str, dict]:
         return "", "CN", "annual", {}
     found = found.sort_values(["ticker", "fiscal_year", "section"])
     labels = [
-        f"{row.ticker} {int(row.fiscal_year)} {row.section}"
+        f"{row.ticker} {int(row.fiscal_year) if pd.notna(row.fiscal_year) else '未知年'} {getattr(row, 'report_date', '')} {row.section} "
+        f"{getattr(row, 'filing_role', '')} 可用日 {row.available_date or '缺失'} [{getattr(row, 'version_id', '')[:8]}]"
         for row in found.itertuples()
     ]
     choice = st.selectbox("查看已入库章节", labels)
@@ -854,6 +905,7 @@ def _workspace_selection() -> tuple[str, str, str, dict]:
         "fetched_at": str(row.get("fetched_at") or ""),
         "data_version": str(row.get("data_version") or ""),
         "cik": str(row.get("cik") or ""),
+        **{key: row.get(key) for key in ("report_date", "fiscal_quarter", "filing_role", "accession", "available_date", "source_sha1", "text_path") if key in row and pd.notna(row.get(key))},
     }
     return text, str(row["market"]), str(row.get("form") or "annual"), meta
 
@@ -893,6 +945,8 @@ def _render_memory_panel(frame: pd.DataFrame) -> None:
 
 
 def _render_panel(out_dir: Path = OUTPUT_DIR, fallback: pd.DataFrame | None = None) -> None:
+    is_demo = out_dir == OUTPUT_DIR
+    out_dir = published_root(out_dir)
     parquet = out_dir / "panel.parquet"
     wide_path = out_dir / "panel_wide.parquet"
     trend_path = out_dir / "trend_by_year.csv"
@@ -903,19 +957,34 @@ def _render_panel(out_dir: Path = OUTPUT_DIR, fallback: pd.DataFrame | None = No
             return
         st.info("我的面板还没有文件。左侧选「样本案例」可以直接看多年结果。")
         return
-    if out_dir == OUTPUT_DIR:
+    if is_demo:
         st.caption("下面是同一批合成样本的公司-年度面板，和上面的案例用的是同一套数字。")
     else:
-        st.caption("长表是一章一行。宽表是一行一个公司—年度。因子表主键 ticker、fiscal_year、fiscal_quarter、available_date；available_date 为公告日 T+1。")
+        st.caption("长表是一章一行；宽表和因子表是一行一个报告披露版本。report_id + version_id 区分季度、首次披露和修订稿。available_date 为公告日 T+1。")
     frame = pd.read_parquet(parquet)
+    if "version_id" in frame and not is_demo:
+        view = st.selectbox("披露版本视图", ["all", "initial", "latest"], format_func=lambda value: {"all": "全部披露版本", "initial": "首次披露", "latest": "最新修订"}[value])
+        as_of = st.text_input("历史截止日（可选，YYYY-MM-DD）").strip()
+        try:
+            frame = select_versions(frame, view=view, as_of=as_of or None)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        st.caption("筛选只影响下方预览；常规下载与汇总图保留本次运行全部版本。")
+        from filingtext.panel import to_factor
+        st.download_button("下载当前筛选因子 CSV", to_factor(frame).to_csv(index=False).encode("utf-8-sig"), file_name="panel_factor_selected.csv", mime="text/csv")
     st.dataframe(frame, use_container_width=True, height=280)
     _download_row(out_dir)
     if wide_path.exists():
-        st.markdown("**公司—年度宽表**")
+        st.markdown("**报告—披露版本宽表**")
         wide = pd.read_parquet(wide_path)
+        if "version_id" in wide and "version_id" in frame:
+            wide = wide[wide["version_id"].isin(frame["version_id"])]
         st.dataframe(wide, use_container_width=True, height=240)
     ready_path = out_dir / "regression_readiness.csv"
     ready = pd.read_csv(ready_path, dtype=str) if ready_path.exists() else regression_readiness(frame)
+    if "version_id" in ready and "version_id" in frame:
+        ready = ready[ready["version_id"].isin(frame["version_id"])]
     st.markdown("**能不能进回归**")
     st.caption(
         "主键与因子表相同：ticker、fiscal_year、fiscal_quarter、available_date。"

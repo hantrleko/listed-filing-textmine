@@ -22,15 +22,34 @@ REPORT = ROOT / "data" / "validation" / "validation_report.csv"
 
 
 def main() -> None:
-    paths = run(RAW, OUT, text_dir=TEXT, workers=4, manifest=RAW / "manifest.csv")
+    global RAW, OUT, TEXT, REPORT
+    import argparse
+    from filingtext.provenance import code_fingerprint, dictionary_fingerprint, file_digest
+    from filingtext.storage import atomic_write
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--force", action="store_true")
+    parser.add_argument("--raw", type=Path, default=RAW)
+    parser.add_argument("--output", type=Path, default=OUT)
+    parser.add_argument("--text", type=Path, default=TEXT)
+    parser.add_argument("--report", type=Path, default=REPORT)
+    parser.add_argument("--workers", type=int, default=4)
+    args = parser.parse_args()
+    RAW, OUT, TEXT, REPORT = args.raw, args.output, args.text, args.report
+    print(f"开始离线验收：{RAW}，workers={args.workers}", flush=True)
+    paths = run(RAW, OUT, text_dir=TEXT, workers=max(1, args.workers), manifest=RAW / "manifest.csv", force=args.force,
+                on_event=lambda event: print(f"{event['stage']} {event['detail']}", flush=True))
     frame = pd.read_parquet(paths["parquet"])
     industry = {job["ticker"]: job["industry"] for job in cohort_jobs()}
     rows = []
     for job in cohort_jobs():
         mda = frame[(frame["ticker"] == job["ticker"]) & (frame["fiscal_year"] == job["fiscal_year"]) & (frame["section"] == "mda")]
         risk = frame[(frame["ticker"] == job["ticker"]) & (frame["fiscal_year"] == job["fiscal_year"]) & (frame["section"] == "risk")]
+        if "filing_role" in mda:
+            mda = mda[mda["filing_role"] == "initial"].sort_values("available_date")
+            risk = risk[risk["filing_role"] == "initial"].sort_values("available_date")
         m = mda.iloc[0] if len(mda) else None
-        r = risk.iloc[0] if len(risk) else None
+        r = risk[risk["version_id"] == m["version_id"]].iloc[0] if m is not None and len(risk[risk["version_id"] == m["version_id"]]) else None
         status = "ok" if m is not None and int(m["found"]) == 1 else "section_missing"
         rows.append(
             {
@@ -59,15 +78,19 @@ def main() -> None:
                 "page_start": m["page_start"] if m is not None else "",
                 "page_end": m["page_end"] if m is not None else "",
                 "risk_page_start": r["page_start"] if r is not None else "",
+                "risk_page_end": r["page_end"] if r is not None else "",
                 "n_tokens": m["n_tokens"] if m is not None else "",
                 "risk_n_tokens": r["n_tokens"] if r is not None else "",
                 "n_dropped_lines": m["n_dropped_lines"] if m is not None else "",
                 "dictionary_version": DICTIONARY_VERSION,
                 "app_version": __version__,
                 "run_id": paths.get("run_id", ""),
+                "code_sha256": code_fingerprint(),
+                "dictionary_sha256": dictionary_fingerprint(),
+                "source_sha256": file_digest(m["source_path"]) if m is not None and Path(m["source_path"]).is_file() else "",
             }
         )
-    pd.DataFrame(rows).to_csv(REPORT, index=False, encoding="utf-8-sig")
+    atomic_write(REPORT, "\ufeff" + pd.DataFrame(rows).to_csv(index=False))
     print("wrote", REPORT, "run", paths.get("run_id"))
 
 

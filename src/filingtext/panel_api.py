@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from filingtext import __version__
+from filingtext.identity import select_versions
+from filingtext.storage import published_root
 
 PUBLIC_FILES = {
     "/panel/factor.parquet": "panel_factor.parquet",
@@ -22,22 +24,30 @@ def serve(root: str | Path, host: str = "127.0.0.1", port: int = 8765) -> Thread
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
+            current = published_root(directory)
             if path == "/health":
                 _send_json(self, {"ok": True, "version": __version__})
                 return
             if path == "/panel/meta":
-                _send_json(self, meta(directory))
+                _send_json(self, meta(current))
                 return
             if path == "/panel/factor.json":
-                _send_json(self, factor_records(directory))
+                params = parse_qs(parsed.query)
+                try:
+                    result = factor_records(current, view=params.get("view", ["all"])[0], as_of=params.get("as_of", [None])[0])
+                except ValueError as exc:
+                    _send_json(self, {"error": str(exc)}, status=400)
+                    return
+                _send_json(self, result)
                 return
             name = PUBLIC_FILES.get(path)
             if name is None:
                 _send_json(self, {"error": "没有这个资源"}, status=404)
                 return
-            file_path = (directory / name).resolve()
-            if directory.resolve() not in file_path.parents or not file_path.is_file():
+            file_path = (current / name).resolve()
+            if current.resolve() not in file_path.parents or not file_path.is_file():
                 _send_json(self, {"error": "文件不存在"}, status=404)
                 return
             blob = file_path.read_bytes()
@@ -69,13 +79,17 @@ def meta(root: Path) -> dict:
     return payload
 
 
-def factor_records(root: Path, limit: int = 2000) -> dict:
+def factor_records(root: Path, limit: int = 2000, view: str = "all", as_of: str | None = None) -> dict:
     path = root / "panel_factor.parquet"
     if not path.is_file():
         return {"rows": [], "n_rows": 0}
     import pandas as pd
 
     frame = pd.read_parquet(path)
+    if view != "all" or as_of:
+        if not {"report_id", "version_id", "filing_role", "accession", "available_date"} <= set(frame):
+            raise ValueError("旧面板缺少版本字段，请先重新构建。")
+        frame = select_versions(frame, view=view, as_of=as_of)
     keep = [column for column in frame.columns if _public_column(column)]
     view = frame[keep].head(limit)
     rows = json.loads(view.to_json(orient="records", date_format="iso", force_ascii=False))

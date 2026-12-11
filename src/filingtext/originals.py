@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import threading
 from pathlib import Path
 
 from filingtext.config import DATA_DIR
+from filingtext.storage import atomic_json, atomic_write, file_lock
 
 ORIGINAL_DIR = DATA_DIR / "cache" / "originals"
 _LOCK = threading.Lock()
@@ -22,7 +22,7 @@ def remember_original(path: str | Path, url: str = "") -> str:
     ORIGINAL_DIR.mkdir(parents=True, exist_ok=True)
     dest = ORIGINAL_DIR / f"{digest}{suffix}"
     if not dest.exists():
-        dest.write_bytes(blob)
+        atomic_write(dest, blob)
     if url:
         _remember_url(url, digest, suffix)
     return digest
@@ -35,10 +35,12 @@ def restore_original(url: str, dest: str | Path) -> bool:
     src = ORIGINAL_DIR / f"{item['sha1']}{item['suffix']}"
     if not src.is_file():
         return False
+    if hashlib.sha1(src.read_bytes()).hexdigest() != item["sha1"]:
+        return False
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.resolve() != src.resolve():
-        shutil.copyfile(src, dest)
+        atomic_write(dest, src.read_bytes())
     return True
 
 
@@ -58,7 +60,7 @@ def _read_index() -> dict:
 
 
 def _lookup(url: str) -> dict | None:
-    with _LOCK:
+    with _LOCK, file_lock(ORIGINAL_DIR / "index.lock"):
         item = _read_index().get(url)
     if not isinstance(item, dict) or "sha1" not in item or "suffix" not in item:
         return None
@@ -66,8 +68,8 @@ def _lookup(url: str) -> dict | None:
 
 
 def _remember_url(url: str, digest: str, suffix: str) -> None:
-    with _LOCK:
+    with _LOCK, file_lock(ORIGINAL_DIR / "index.lock"):
         data = _read_index()
         data[url] = {"sha1": digest, "suffix": suffix}
         ORIGINAL_DIR.mkdir(parents=True, exist_ok=True)
-        _index_path().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_json(_index_path(), data)

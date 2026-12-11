@@ -4,12 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "filingtext"
-version = "0.9.6"
+version = "0.10.0"
 description = "A-share and SEC filing section parser and academic text-feature panel builder"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
+  "numpy>=1.24",
+  "scipy>=1.10",
   "pdfplumber>=0.11",
   "beautifulsoup4>=4.12",
   "lxml>=5",
@@ -26,7 +28,9 @@ dependencies = [
 
 [project.optional-dependencies]
 finbert = ["transformers>=4.40", "torch"]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.9"]
+excel = ["openpyxl>=3.1", "xlrd>=2"]
+ocr = ["pytesseract>=0.3.13"]
 
 [project.scripts]
 filingtext = "filingtext.pipeline:main"

@@ -70,7 +70,7 @@ def render_drift_trend(frame: pd.DataFrame, index_col: str = "fiscal_year") -> N
 def render_market_trend(frame: pd.DataFrame, metric: str) -> None:
     if frame.empty or metric not in frame.columns or "fiscal_year" not in frame.columns:
         return
-    plot = frame.rename(columns={metric: METRIC_LABELS.get(metric, metric)})
+    plot = frame.copy()
     label = METRIC_LABELS.get(metric, metric)
     if "market" not in plot.columns:
         _ordinal_lines(plot, "fiscal_year", [metric], {metric: label}, None)

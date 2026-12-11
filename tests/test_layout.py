@@ -9,7 +9,7 @@ from filingtext.features import _page_of_snippet
 from filingtext.parse_job import parse_text
 
 FIXTURE = Path(__file__).parent / "fixtures" / "moutai_2023_page8_labels.json"
-MOUTAI = Path(r"F:\listed-filing-textmine\data\validation\raw\600519_2023_annual.pdf")
+MOUTAI = Path(__file__).resolve().parents[1] / "data" / "validation" / "raw" / "600519_2023_annual.pdf"
 
 
 def test_labeled_lines_report_false_drop_and_miss_rates():

@@ -53,11 +53,16 @@ def attach_text(monthly: pd.DataFrame, text: pd.DataFrame, columns: list[str]) -
     out["ticker"] = _ticker(out["ticker"]).to_numpy()
     out["date"] = _naive(out["date"])
     filings = text.copy()
+    if "corpus_mode" in filings and filings["corpus_mode"].eq("descriptive").any():
+        raise ValueError("历史因子检验不能使用 descriptive 全样本指标，请用 historical 模式重建。")
     filings["ticker"] = _ticker(filings["ticker"]).to_numpy()
     filings["available_date"] = _naive(filings["available_date"])
     if "mda_comparable" in filings.columns:
         filings = filings[pd.to_numeric(filings["mda_comparable"], errors="coerce") == 1]
-    filings = filings.dropna(subset=["available_date"]).sort_values(["ticker", "available_date"])
+    if "pit_ready" in filings:
+        filings = filings[pd.to_numeric(filings["pit_ready"], errors="coerce") == 1]
+    order = [name for name in ("ticker", "available_date", "report_date", "filing_role", "accession", "version_id") if name in filings]
+    filings = filings.dropna(subset=["available_date"]).sort_values(order, kind="stable")
     for column in columns:
         out[column] = np.nan
     out["text_available_date"] = pd.NaT

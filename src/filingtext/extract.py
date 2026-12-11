@@ -4,38 +4,45 @@ from __future__ import annotations
 
 import hashlib
 import re
+from importlib.metadata import version
 from pathlib import Path
 
 from filingtext.clean import collapse_cjk_spacing, drop_repeated_lines, drop_repeated_pages, normalize
 from filingtext.config import DATA_DIR
+from filingtext.provenance import content_fingerprint, file_digest
+from filingtext.storage import atomic_write
 
 EXTRACT_CACHE_DIR = DATA_DIR / "cache" / "extract"
 
 
-def read_filing(path: str | Path) -> str:
+def read_filing(path: str | Path, ocr: bool = False, ocr_lang: str = "chi_sim+eng") -> str:
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return extract_pdf(path)
+        return extract_pdf(path, ocr=ocr, ocr_lang=ocr_lang)
     raw = path.read_text(encoding="utf-8", errors="ignore")
     if suffix in {".htm", ".html"} or _looks_html(raw) or "<DOCUMENT>" in raw.upper():
         return html_to_text(raw)
     return drop_repeated_lines(normalize(raw))
 
 
-def extract_pdf(path: str | Path) -> str:
+def extract_pdf(path: str | Path, ocr: bool = False, ocr_lang: str = "chi_sim+eng") -> str:
     path = Path(path)
-    digest = hashlib.sha1(path.read_bytes()).hexdigest()
+    rules = content_fingerprint([Path(__file__), Path(__file__).with_name("clean.py")])
+    versions = f"{version('pdfplumber')}:{version('pdfminer.six')}"
+    digest = hashlib.sha256(f"{file_digest(path)}:{rules}:{versions}:{ocr}:{ocr_lang}".encode()).hexdigest()
     cache = EXTRACT_CACHE_DIR / f"{digest}.txt"
     if cache.is_file():
         return cache.read_text(encoding="utf-8")
-    text = _extract_pdf_impl(path)
+    text = _extract_pdf_impl(path, ocr=ocr, ocr_lang=ocr_lang)
+    if not re.sub(r"\[\[PAGE:\d+\]\]|\s", "", text):
+        raise ValueError("PDF 没有可提取文字，扫描件请启用 --ocr 并安装 Tesseract 与语言包。")
     EXTRACT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache.write_text(text, encoding="utf-8")
+    atomic_write(cache, text)
     return text
 
 
-def _extract_pdf_impl(path: Path) -> str:
+def _extract_pdf_impl(path: Path, ocr: bool = False, ocr_lang: str = "chi_sim+eng") -> str:
     import pdfplumber
 
     pages: list[list[str]] = []
@@ -56,11 +63,21 @@ def _extract_pdf_impl(path: Path) -> str:
                     body.append(text)
             else:
                 body = (page.extract_text() or "").splitlines()
+                if ocr and not any(line.strip() for line in body):
+                    body = _ocr_page(page, ocr_lang).splitlines()
             pages.append([f"[[PAGE:{index}]]", *body])
     if len(pages) >= 3:
         return normalize(drop_repeated_pages(pages))
     joined = "\n".join(line for page in pages for line in page if line.strip())
     return drop_repeated_lines(normalize(joined))
+
+
+def _ocr_page(page, lang: str) -> str:
+    try:
+        import pytesseract
+    except ImportError as exc:
+        raise RuntimeError('OCR 需要 pip install -e ".[ocr]"，并安装本机 Tesseract 和语言包。') from exc
+    return pytesseract.image_to_string(page.to_image(resolution=300).original, lang=lang)
 
 
 def _table_bboxes(page) -> list[tuple[float, float, float, float]]:

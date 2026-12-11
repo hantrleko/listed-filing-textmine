@@ -5,7 +5,10 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from functools import lru_cache
+from itertools import groupby
 
+from filingtext.identity import available_key, enrich_identity, iso_date, section_key, series_key
 from filingtext.lexicon import formal_tone_available, register_jieba, tone_lexicons, topic_lexicons
 
 ZH_STOP = {
@@ -298,62 +301,67 @@ def score_document(
     return metrics
 
 
-def apply_corpus(records: list[dict]) -> list[dict]:
-    """在全样本上补 TF-IDF 和上一年度相似度。会删掉 token_counts / term_hits。"""
+def apply_corpus(records: list[dict], mode: str = "historical") -> list[dict]:
+    """historical 只用当时可见语料；descriptive 使用全样本。"""
+    if mode not in {"historical", "descriptive"}:
+        raise ValueError("未知 corpus mode")
+    for row in records:
+        row.update(enrich_identity(row))
+        row["corpus_mode"] = mode
     scored = [r for r in records if r.get("found") and r.get("token_counts") and r.get("comparable", 1)]
     identifiable = [r for r in scored if r.get("ticker") and r.get("fiscal_year")]
     _mark_duplicates(identifiable)
     unique = [r for r in identifiable if not r.get("is_duplicate")]
-    population = unique or scored
-    n_docs = len(population)
-    df: Counter[str] = Counter()
-    for row in population:
-        df.update(row["token_counts"].keys())
-    idf = {term: math.log((n_docs + 1) / (freq + 1)) + 1 for term, freq in df.items()} if n_docs else {}
+    groups: dict[tuple, list[dict]] = {}
+    for row in unique or scored:
+        dated = bool(iso_date(row.get("available_date")) or iso_date(row.get("filing_date")))
+        key = (row.get("market"), row.get("section"), row["report_family"], row["fiscal_quarter"], dated if mode == "historical" else None)
+        groups.setdefault(key, []).append(row)
+    for rows in groups.values():
+        ordered = sorted(rows, key=lambda r: (available_key(r), r["filing_role"], r["accession"], r["version_id"]))
+        population: dict[str, dict] = {}
+        previous: dict[tuple, dict] = {}
+        df: Counter = Counter()
+        lex_df = {name: Counter() for name in ("esg", "digital", "geopol")}
 
-    for lex in ("esg", "digital", "geopol"):
-        lex_df: Counter[str] = Counter()
-        for row in population:
-            for term, count in row.get("term_hits", {}).get(lex, {}).items():
-                if count:
-                    lex_df[term] += 1
-        for row in scored:
-            if row.get("is_duplicate"):
-                row[f"{lex}_tfidf"] = None
-                continue
-            n_tokens = row.get("n_tokens") or 0
-            if n_tokens <= 0 or n_docs == 0:
-                row[f"{lex}_tfidf"] = None
-                continue
-            score = 0.0
-            for term, count in row.get("term_hits", {}).get(lex, {}).items():
-                tf = count / n_tokens
-                score += tf * (math.log((n_docs + 1) / (lex_df[term] + 1)) + 1)
-            row[f"{lex}_tfidf"] = score
+        def include(row):
+            old = population.get(row["report_id"])
+            for item, delta in ((old, -1), (row, 1)):
+                if item is None:
+                    continue
+                df.update({term: delta for term in item["token_counts"]})
+                for name in lex_df:
+                    lex_df[name].update({term: delta for term, count in item.get("term_hits", {}).get(name, {}).items() if count})
+            population[row["report_id"]] = row
+            previous[(*series_key(row), int(row["fiscal_year"]))] = row
 
-    index = {
-        (r["market"], r["ticker"], r["section"], int(r["fiscal_year"])): r
-        for r in unique
-    }
-    for row in unique:
-        prev = index.get((row["market"], row["ticker"], row["section"], int(row["fiscal_year"]) - 1))
-        if prev is None:
-            row["yoy_similarity"] = None
-            row["yoy_jaccard"] = None
-            row["disclosure_drift"] = None
-            row["new_sentence_share"] = None
-            continue
-        lang = language_for_market(row["market"])
-        sim = cosine_tfidf(row["token_counts"], prev["token_counts"], idf, lang)
-        row["yoy_similarity"] = sim
-        row["yoy_jaccard"] = jaccard_tokens(row["token_counts"], prev["token_counts"], lang)
-        row["disclosure_drift"] = None if sim is None else 1.0 - sim
-        row["new_sentence_share"] = new_sentence_share(
-            prev.get("section_text") or "",
-            row.get("section_text") or "",
-            row["market"],
-        )
-
+        if mode == "descriptive":
+            for row in ordered:
+                include(row)
+        for _day, batch in groupby(ordered, key=available_key):
+            batch = list(batch)
+            if mode == "historical":
+                for row in batch:
+                    include(row)
+            n_docs = len(population)
+            for row in batch:
+                n_tokens = row.get("n_tokens") or 0
+                for name in lex_df:
+                    row[f"{name}_tfidf"] = sum(
+                        count / n_tokens * (math.log((n_docs + 1) / (lex_df[name][term] + 1)) + 1)
+                        for term, count in row.get("term_hits", {}).get(name, {}).items()
+                    ) if n_tokens else None
+                prev = previous.get((*series_key(row), int(row["fiscal_year"]) - 1))
+                if prev is None:
+                    continue
+                terms = row["token_counts"].keys() | prev["token_counts"].keys()
+                idf = {term: math.log((n_docs + 1) / (df[term] + 1)) + 1 for term in terms}
+                lang = language_for_market(row["market"])
+                sim = cosine_tfidf(row["token_counts"], prev["token_counts"], idf, lang)
+                row["yoy_similarity"] = sim
+                row["yoy_jaccard"] = jaccard_tokens(row["token_counts"], prev["token_counts"], lang)
+                row["disclosure_drift"] = None if sim is None else 1.0 - sim
+                row["new_sentence_share"] = new_sentence_share(prev.get("section_text") or "", row.get("section_text") or "", row["market"])
     for row in records:
         row.pop("token_counts", None)
         row.pop("term_hits", None)
@@ -370,7 +378,7 @@ def apply_corpus(records: list[dict]) -> list[dict]:
 def _mark_duplicates(rows: list[dict]) -> None:
     best: dict[tuple, dict] = {}
     for row in rows:
-        key = (row.get("market"), row.get("ticker"), row.get("section"), row.get("fiscal_year"))
+        key = section_key(row)
         row["is_duplicate"] = 0
         current = best.get(key)
         if current is None or (row.get("n_chars") or 0) > (current.get("n_chars") or 0):
@@ -555,32 +563,44 @@ def _page_of_snippet(raw: str, sentence: str) -> int | None:
     return int(marks[-1].group(1)) if marks else None
 
 
-def finbert_tone(text: str, model_name: str = "yiyanghkust/finbert-tone", max_chars: int = 8000) -> dict | None:
+@lru_cache(maxsize=2)
+def _finbert_pipeline(model_name: str):
+    from transformers import pipeline
+
+    return pipeline("sentiment-analysis", model=model_name, truncation=True, top_k=None)
+
+
+def finbert_tone(text: str, model_name: str = "yiyanghkust/finbert-tone", max_chars: int | None = None) -> dict | None:
     try:
-        from transformers import pipeline
+        clf = _finbert_pipeline(model_name)
     except ImportError:
         return None
-    snippet = text[:max_chars]
+    snippet = text[:max_chars] if max_chars is not None else text
     if not snippet.strip():
         return None
-    chunks = [snippet[i : i + 800] for i in range(0, len(snippet), 800)] or [snippet]
-    clf = pipeline("sentiment-analysis", model=model_name, truncation=True)
-    acc = {"Positive": 0.0, "Negative": 0.0, "Neutral": 0.0}
+    tokenizer = clf.tokenizer
+    tokens = tokenizer.encode(snippet, add_special_tokens=False)
+    model_limit = getattr(clf.model.config, "max_position_embeddings", 512)
+    token_limit = min(getattr(tokenizer, "model_max_length", 512), model_limit, 512)
+    size = max(1, token_limit - tokenizer.num_special_tokens_to_add(pair=False))
+    acc = {"positive": 0.0, "negative": 0.0, "neutral": 0.0}
     used = 0
-    for chunk in chunks:
-        if not chunk.strip():
-            continue
-        pred = clf(chunk[:1200])[0]
-        label = str(pred.get("label", ""))
-        score = float(pred.get("score", 0.0))
-        if label not in acc:
-            continue
-        acc[label] += score
-        used += 1
+    for offset in range(0, len(tokens), size):
+        chunk = tokens[offset:offset + size]
+        predictions = clf(tokenizer.decode(chunk, skip_special_tokens=True), top_k=None)
+        if predictions and isinstance(predictions[0], list):
+            predictions = predictions[0]
+        scores = {str(pred["label"]).lower(): float(pred["score"]) for pred in predictions}
+        if not set(acc) <= scores.keys():
+            raise ValueError(f"FinBERT 返回了未知标签：{sorted(scores)}")
+        for label in acc:
+            acc[label] += scores[label] * len(chunk)
+        used += len(chunk)
     if used == 0:
         return None
     return {
-        "finbert_pos": acc["Positive"] / used,
-        "finbert_neg": acc["Negative"] / used,
-        "finbert_neu": acc["Neutral"] / used,
+        "finbert_pos": acc["positive"] / used,
+        "finbert_neg": acc["negative"] / used,
+        "finbert_neu": acc["neutral"] / used,
+        "finbert_coverage": len(snippet) / len(text),
     }

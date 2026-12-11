@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.0
+
+- 报告身份统一为 `report_id + version_id`。季度、首次披露和修订稿分开保存。10-Q 同一年三个季度不再互相覆盖，非 12 月财年按 `fiscalYearEnd` 推算季度。
+- 新增 `--corpus-mode historical|descriptive`，默认 `historical`。IDF、同比和质量标记只用当时已经公告的文本，后来的年报不会改动历史行。`descriptive` 用全样本，只用于描述，因子检验会拒绝这种面板。
+- 因子表另导出 `panel_factor_initial.parquet` 和 `panel_factor_latest.parquet`。`to_factor(view, as_of)` 可以取截止日当时能看到的版本。
+- 每次导出先写入 `runs/<run_id>` 快照，再整体发布到输出根目录，`CURRENT.json` 指向当前快照。运行清单记录 git 提交、代码、词表和输入文件的哈希，以及依赖版本。
+- 下载按大小、PDF 头尾和 HTML 内容核对后再原子写入，失败会重试。巨潮不再回退到错误代码。EDGAR 文件名带报告期和 accession，并收录修订稿。
+- 解析按文件缓存，改规则或升级 pdfplumber 后缓存失效。扫描件可加 `--ocr` 使用 Tesseract，需要 `pip install -e ".[ocr]"`。没有文字的 PDF 会报错，不再输出空章节。
+- 后台任务同一时间只运行一个，有心跳，可取消、可恢复。心跳超过 5 分钟的任务标为已中断。任务运行时不能清空面板。
+- FinBERT 改为按模型 token 长度切分全文，按三类概率加权，并写出 `finbert_coverage`。模型只加载一次。
+- 验收报告绑定代码、词表和原文的哈希，指纹不一致时会重跑。新增 `scripts/score_annotations.py`，用于双人标注的一致性、Cohen's kappa 和裁决。抽检样本按公司分开发集和保留样本，不会覆盖已有标注。
+- 依赖补上 `numpy`、`scipy`。CI 在 Ubuntu 和 Windows、Python 3.10 和 3.13 上运行。
+
 ## 0.9.6
 
 - 网页抓取改为后台任务，状态写在本机。超过 24 份需要确认，超过 200 份改用批量脚本。已下载的原文按 SHA1 缓存，同一地址不再重复请求。

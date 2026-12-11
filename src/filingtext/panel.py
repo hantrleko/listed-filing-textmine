@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 
 import pandas as pd
 
 from filingtext.config import PANEL_COLUMNS
+from filingtext.identity import enrich_identity, select_versions
+from filingtext.storage import atomic_copy, atomic_json
 
 METRIC_COLUMNS = [
     "fog_index",
@@ -26,7 +29,7 @@ METRIC_COLUMNS = [
 
 
 def to_frame(records: list[dict]) -> pd.DataFrame:
-    frame = pd.DataFrame(records)
+    frame = pd.DataFrame([enrich_identity(row) for row in records])
     for column in PANEL_COLUMNS:
         if column not in frame.columns:
             frame[column] = pd.NA
@@ -51,6 +54,7 @@ def to_frame(records: list[dict]) -> pd.DataFrame:
         "finbert_pos",
         "finbert_neg",
         "finbert_neu",
+        "finbert_coverage",
         "esg_count",
         "esg_per_k",
         "esg_per_char_k",
@@ -63,6 +67,8 @@ def to_frame(records: list[dict]) -> pd.DataFrame:
     ]:
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
     for column in ("doc_id", "market", "ticker", "stkcd", "cik", "firm_name", "report_type", "form", "section", "source_path", "text_path", "raw_text_path", "clean_log_path", "text_sha1", "filing_date", "announce_date", "available_date", "section_title", "match_method", "source_url", "source_sha1", "exchange", "fetched_at", "data_version", "app_version", "quality_flags", "section_status", "fog_method", "tone_method", "error"):
+        frame[column] = frame[column].fillna("").astype(str)
+    for column in ("report_date", "report_family", "report_id", "version_id", "filing_role", "accession", "corpus_mode", "dictionary_sha256"):
         frame[column] = frame[column].fillna("").astype(str)
     return frame
 
@@ -97,6 +103,14 @@ FACTOR_COLUMNS = [
     "fiscal_quarter",
     "available_date",
     "pit_ready",
+    "report_date",
+    "report_family",
+    "report_id",
+    "version_id",
+    "filing_role",
+    "accession",
+    "corpus_mode",
+    "dictionary_sha256",
     "stkcd",
     "firm_name",
     "market",
@@ -130,8 +144,8 @@ FACTOR_COLUMNS = [
 
 
 def to_wide(frame: pd.DataFrame) -> pd.DataFrame:
-    """一行一个公司—年度。MD&A 与风险因素分成两套变量，stkcd 保留 6 位字符串。"""
-    data = frame.copy()
+    """一行一个报告披露版本，不混合不同季度或修订稿的章节。"""
+    data = pd.DataFrame([enrich_identity(row) for row in frame.to_dict("records")]) if len(frame) else frame.copy()
     if "stkcd" not in data.columns:
         data["stkcd"] = ""
     data["stkcd"] = data["stkcd"].fillna("").astype(str)
@@ -160,6 +174,14 @@ def to_wide(frame: pd.DataFrame) -> pd.DataFrame:
         "fetched_at",
         "data_version",
         "app_version",
+        "report_date",
+        "report_family",
+        "report_id",
+        "version_id",
+        "filing_role",
+        "accession",
+        "corpus_mode",
+        "dictionary_sha256",
     ]
     for column in keys:
         if column not in data.columns:
@@ -169,13 +191,14 @@ def to_wide(frame: pd.DataFrame) -> pd.DataFrame:
         ascending=[False, True, False],
         kind="mergesort",
     )
-    wide = ordered.drop_duplicates(["market", "ticker", "fiscal_year"])[keys].copy()
+    identity_keys = ["report_id", "version_id"]
+    wide = ordered.drop_duplicates(identity_keys)[keys].copy()
     for section in ("mda", "risk"):
-        part = ordered[ordered["section"] == section].drop_duplicates(["market", "ticker", "fiscal_year"])
+        part = ordered[ordered["section"] == section].drop_duplicates(identity_keys)
         rename = {column: f"{section}_{column}" for column in WIDE_VALUE_COLUMNS}
-        slim = part[["market", "ticker", "fiscal_year", *WIDE_VALUE_COLUMNS]].rename(columns=rename)
-        wide = wide.merge(slim, on=["market", "ticker", "fiscal_year"], how="left")
-    return wide.sort_values(["market", "ticker", "fiscal_year"]).reset_index(drop=True)
+        slim = part[[*identity_keys, *WIDE_VALUE_COLUMNS]].rename(columns=rename)
+        wide = wide.merge(slim, on=identity_keys, how="left")
+    return wide.sort_values(["market", "ticker", "fiscal_year", "available_date", "version_id"]).reset_index(drop=True)
 
 
 READINESS_COLUMNS = [
@@ -185,6 +208,10 @@ READINESS_COLUMNS = [
     "fiscal_quarter",
     "announce_date",
     "available_date",
+    "report_id",
+    "version_id",
+    "report_date",
+    "filing_role",
     "mda_section_status",
     "mda_quality_flags",
     "mda_comparable",
@@ -205,7 +232,7 @@ def regression_readiness(frame: pd.DataFrame) -> pd.DataFrame:
     """
     if frame is None or frame.empty:
         return pd.DataFrame(columns=READINESS_COLUMNS)
-    data = frame.copy()
+    data = pd.DataFrame([enrich_identity(row) for row in frame.to_dict("records")])
     for column in (
         "market",
         "ticker",
@@ -223,21 +250,25 @@ def regression_readiness(frame: pd.DataFrame) -> pd.DataFrame:
     ):
         if column not in data.columns:
             data[column] = pd.NA
-    keys = data[["market", "ticker", "fiscal_year"]].drop_duplicates()
+    keys = data[["report_id", "version_id"]].drop_duplicates()
     rows = []
     for key in keys.itertuples(index=False):
-        part = data[(data["market"] == key.market) & (data["ticker"] == key.ticker) & (data["fiscal_year"] == key.fiscal_year)]
+        part = data[(data["report_id"] == key.report_id) & (data["version_id"] == key.version_id)]
         mda = _one_section(part, "mda")
         risk = _one_section(part, "risk")
-        inside = _risk_in_mda(mda, risk)
+        inside = _risk_in_mda(mda, risk) if part.iloc[0]["market"] == "CN" else pd.NA
         mda_ready = int(mda is not None and _as_int(mda["comparable"]) == 1)
         risk_located = pd.isna(inside) or int(inside) == 1
         risk_ready = int(risk is not None and _as_int(risk["comparable"]) == 1 and risk_located)
         rows.append(
             {
-                "market": key.market,
-                "ticker": key.ticker,
-                "fiscal_year": key.fiscal_year,
+                "market": part.iloc[0]["market"],
+                "ticker": part.iloc[0]["ticker"],
+                "fiscal_year": part.iloc[0]["fiscal_year"],
+                "report_id": key.report_id,
+                "version_id": key.version_id,
+                "report_date": part.iloc[0]["report_date"],
+                "filing_role": part.iloc[0]["filing_role"],
                 "fiscal_quarter": _first_value(part["fiscal_quarter"]),
                 "announce_date": _first_value(part["announce_date"]),
                 "available_date": _first_value(part["available_date"]),
@@ -260,7 +291,8 @@ def _one_section(part: pd.DataFrame, section: str) -> pd.Series | None:
     rows = part[part["section"] == section]
     if rows.empty:
         return None
-    return rows.iloc[0]
+    sort = [name for name in ("found", "n_chars") if name in rows]
+    return rows.sort_values(sort, ascending=False, kind="stable").iloc[0] if sort else rows.iloc[0]
 
 
 def _section_field(row: pd.Series | None, column: str) -> str:
@@ -306,12 +338,12 @@ def _risk_in_mda(mda: pd.Series | None, risk: pd.Series | None):
     return 1
 
 
-def to_factor(frame: pd.DataFrame) -> pd.DataFrame:
+def to_factor(frame: pd.DataFrame, view: str = "all", as_of: str | None = None) -> pd.DataFrame:
     """因子工作台主键：ticker、fiscal_year、fiscal_quarter、available_date。
 
     available_date 为公告日 T+1。fiscal_year 只表示报告期，不能单独拿来做时点对齐。
     """
-    wide = to_wide(frame).rename(columns={"data_version": "dictionary_version"})
+    wide = select_versions(to_wide(frame), view, as_of).rename(columns={"data_version": "dictionary_version"})
     for column in FACTOR_COLUMNS:
         if column not in wide.columns:
             wide[column] = pd.NA
@@ -338,7 +370,23 @@ def write_duckdb(frame: pd.DataFrame, path: str | Path, wide: pd.DataFrame | Non
     return int(count)
 
 
-def export_panel(frame: pd.DataFrame, out_dir: str | Path) -> dict[str, Path]:
+def export_panel(frame: pd.DataFrame, out_dir: str | Path, run_id: str | None = None) -> dict[str, Path]:
+    root = Path(out_dir)
+    run_id = run_id or uuid.uuid4().hex
+    if not run_id or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for ch in run_id):
+        raise ValueError("run_id 只能包含字母、数字、连字符和下划线")
+    snapshot = root / "runs" / run_id
+    if snapshot.exists():
+        raise FileExistsError(f"运行快照已存在：{snapshot}")
+    paths = _export_panel(frame, snapshot)
+    for path in snapshot.iterdir():
+        if path.is_file():
+            atomic_copy(path, root / path.name)
+    atomic_json(root / "CURRENT.json", {"run_id": run_id, "directory": f"runs/{run_id}"})
+    return paths
+
+
+def _export_panel(frame: pd.DataFrame, out_dir: str | Path) -> dict[str, Path]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     parquet_path = out / "panel.parquet"
@@ -356,15 +404,18 @@ def export_panel(frame: pd.DataFrame, out_dir: str | Path) -> dict[str, Path]:
     factor_parquet = out / "panel_factor.parquet"
     factor_dta = out / "panel_factor.dta"
     factor.to_parquet(factor_parquet, index=False)
+    for view in ("initial", "latest"):
+        to_factor(frame, view=view).to_parquet(out / f"panel_factor_{view}.parquet", index=False)
     _to_stata(frame, dta_path)
     _to_stata(wide, wide_dta)
     _to_stata(factor, factor_dta)
     write_duckdb(frame, duckdb_path, wide)
     summary = summarize(frame)
     (out / "diagnostics.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    trend = trend_table(frame)
+    latest = select_versions(frame, "latest")
+    trend = trend_table(latest)
     trend.to_csv(out / "trend_by_year.csv", index=False)
-    plot_trends(frame, out / "trends.png")
+    plot_trends(latest, out / "trends.png")
     return {
         "parquet": parquet_path,
         "dta": dta_path,
@@ -429,6 +480,7 @@ def summarize(frame: pd.DataFrame) -> dict:
         "years": [int(y) for y in sorted(found["fiscal_year"].dropna().unique())] if not found.empty else [],
         "by_market": by_market,
         "missing_section_rate": float(1 - frame["found"].mean()) if len(frame) else None,
+        "n_errors": int(frame["error"].fillna("").ne("").sum()) if "error" in frame else 0,
         "metrics": {name: dist(found[name]) for name in METRIC_COLUMNS if name in found.columns},
     }
 

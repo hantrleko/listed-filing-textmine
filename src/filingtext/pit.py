@@ -13,5 +13,5 @@ def pit_dates(announce_date: str) -> tuple[str, str]:
     try:
         day = datetime.strptime(raw[:10], "%Y-%m-%d")
     except ValueError:
-        return raw[:10], raw[:10]
+        return "", ""
     return raw[:10], (day + timedelta(days=1)).strftime("%Y-%m-%d")

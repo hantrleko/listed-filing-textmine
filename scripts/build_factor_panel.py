@@ -21,13 +21,15 @@ def main() -> None:
     parser.add_argument("--start", type=int, required=True)
     parser.add_argument("--end", type=int, required=True)
     parser.add_argument("--out", default="data/factor_panel")
+    parser.add_argument("--corpus-mode", choices=["historical", "descriptive"], default="historical")
+    parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
     root = Path(args.out)
     raw = root / "raw"
     saved = download_cninfo(parse_codes(args.codes), args.start, args.end, raw)
     if not saved:
         raise SystemExit("没有下载到年报。")
-    paths = run(raw, root / "output", text_dir=root / "text", workers=1)
+    paths = run(raw, root / "output", text_dir=root / "text", workers=1, corpus_mode=args.corpus_mode, force=args.force)
     print(f"下载 {len(saved)} 份")
     print(paths["factor_dta"])
     print(paths["factor_parquet"])

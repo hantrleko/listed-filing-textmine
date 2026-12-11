@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import sys
+import argparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,8 @@ from filingtext.features import evidence_sentences
 from filingtext.lexicon import DICTIONARY_VERSION
 from filingtext.parse_job import parse_path
 from filingtext.sources import download_cninfo
+from filingtext.provenance import code_fingerprint, dictionary_fingerprint, file_digest
+from filingtext.storage import atomic_write
 
 RAW = ROOT / "data" / "validation" / "raw"
 REPORT = ROOT / "data" / "validation" / "validation_report.csv"
@@ -52,6 +55,18 @@ COLUMNS = [
     "geopol_per_char_k",
     "dictionary_version",
     "app_version",
+    "code_sha256",
+    "dictionary_sha256",
+    "source_sha256",
+    "risk_found",
+    "risk_page_start",
+    "risk_page_end",
+    "mda_comparable",
+    "risk_comparable",
+    "section_status_mda",
+    "section_status_risk",
+    "quality_flags_mda",
+    "quality_flags_risk",
 ]
 
 
@@ -68,6 +83,8 @@ def _blank(job: dict, status: str, error: str = "") -> dict:
             "mda_found": 0,
             "dictionary_version": DICTIONARY_VERSION,
             "app_version": __version__,
+            "code_sha256": code_fingerprint(),
+            "dictionary_sha256": dictionary_fingerprint(),
         }
     )
     return row
@@ -81,21 +98,34 @@ def _manifest_row(ticker: str, year: int) -> dict:
     hit = table[(table["ticker"] == ticker) & (table["fiscal_year"] == str(year))]
     if hit.empty:
         return {}
-    return hit.iloc[-1].to_dict()
+    if "filing_role" in hit:
+        initial = hit[hit["filing_role"] != "restated"]
+        if not initial.empty:
+            hit = initial
+    return hit.sort_values("filing_date", kind="stable").iloc[0].to_dict()
 
 
-def validate_job(job: dict) -> dict:
+def validate_job(job: dict, offline: bool = False) -> dict:
     ticker = job["ticker"]
     year = int(job["fiscal_year"])
     dest = RAW / f"{ticker}_{year}_annual.pdf"
+    meta = _manifest_row(ticker, year)
+    if meta.get("path"):
+        candidate = Path(meta["path"])
+        dest = candidate if candidate.is_absolute() else RAW / candidate
     try:
         if not dest.exists():
+            if offline:
+                return _blank(job, "not_found", "离线验收未找到原文")
             saved = download_cninfo([ticker], year, year, RAW)
             if not saved and not dest.exists():
                 return _blank(job, "not_found", "巨潮未返回该年全文年报")
     except Exception as exc:
         return _blank(job, "download_fail", f"{type(exc).__name__}: {exc}")
     meta = _manifest_row(ticker, year)
+    if meta.get("path"):
+        candidate = Path(meta["path"])
+        dest = candidate if candidate.is_absolute() else RAW / candidate
     if not dest.exists():
         return _blank(job, "not_found", "下载后文件不存在")
     try:
@@ -111,7 +141,7 @@ def validate_job(job: dict) -> dict:
                 "source_url": meta.get("source_url", ""),
                 "exchange": meta.get("exchange", ""),
                 "fetched_at": meta.get("fetched_at", ""),
-                "sections": ["mda"],
+                "sections": ["mda", "risk"],
             }
         )
     except Exception as exc:
@@ -149,8 +179,21 @@ def validate_job(job: dict) -> dict:
             "geopol_count": section.get("geopol_count") if section.get("found") else "",
             "geopol_per_k": section.get("geopol_per_k") if section.get("found") else "",
             "geopol_per_char_k": section.get("geopol_per_char_k") if section.get("found") else "",
+            "source_sha256": file_digest(dest),
+            "mda_comparable": section.get("comparable", 0),
+            "section_status_mda": section.get("section_status", ""),
+            "quality_flags_mda": section.get("quality_flags", ""),
         }
     )
+    risk = next((item for item in parsed if item.get("section") == "risk"), {})
+    row.update({
+        "risk_found": risk.get("found", 0),
+        "risk_page_start": risk.get("page_start") or "",
+        "risk_page_end": risk.get("page_end") or "",
+        "risk_comparable": risk.get("comparable", 0),
+        "section_status_risk": risk.get("section_status", ""),
+        "quality_flags_risk": risk.get("quality_flags", ""),
+    })
     if section.get("found"):
         evidence = evidence_sentences(
             section.get("section_text") or "",
@@ -165,8 +208,18 @@ def validate_job(job: dict) -> dict:
 
 
 def main() -> None:
+    global RAW, REPORT
+    parser = argparse.ArgumentParser(description="版本和原文指纹绑定的验收")
+    parser.add_argument("--raw", type=Path, default=RAW)
+    parser.add_argument("--report", type=Path, default=REPORT)
+    parser.add_argument("--force", action="store_true")
+    parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--limit", type=int, default=0)
+    args = parser.parse_args()
+    RAW, REPORT = args.raw, args.report
     RAW.mkdir(parents=True, exist_ok=True)
-    jobs = cohort_jobs()
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
+    jobs = cohort_jobs()[:args.limit or None]
     done = {}
     if REPORT.exists():
         old = pd.read_csv(REPORT, dtype=str).fillna("")
@@ -176,20 +229,33 @@ def main() -> None:
     for index, job in enumerate(jobs, start=1):
         key = (job["ticker"], str(job["fiscal_year"]))
         previous = done.get(key)
-        if previous and previous.get("status") == "ok" and previous.get("source_url"):
+        meta = _manifest_row(job["ticker"], int(job["fiscal_year"]))
+        source = Path(meta.get("path") or f"{job['ticker']}_{job['fiscal_year']}_annual.pdf")
+        if not source.is_absolute():
+            source = RAW / source
+        fresh = (
+            previous and previous.get("status") == "ok"
+            and previous.get("code_sha256") == code_fingerprint()
+            and previous.get("dictionary_sha256") == dictionary_fingerprint()
+            and source.is_file() and previous.get("source_sha256") == file_digest(source)
+        )
+        if not args.force and fresh:
             print(f"{index}/{len(jobs)} skip {job['ticker']} {job['fiscal_year']}", flush=True)
             rows.append(previous)
             continue
         print(f"{index}/{len(jobs)} {job['industry']} {job['firm_name']} {job['fiscal_year']}", flush=True)
-        row = validate_job(job)
+        row = validate_job(job, offline=args.offline)
         rows.append(row)
         print(f"  {row['status']} {row['error'][:120]}", flush=True)
-        pd.DataFrame(rows, columns=COLUMNS).to_csv(REPORT, index=False, encoding="utf-8-sig")
-    frame = pd.DataFrame(rows, columns=COLUMNS)
-    frame.to_csv(REPORT, index=False, encoding="utf-8-sig")
+        merged = dict(done)
+        merged.update({(str(item["stkcd"]), str(item["fiscal_year"])): item for item in rows})
+        atomic_write(REPORT, "\ufeff" + pd.DataFrame(list(merged.values()), columns=COLUMNS).to_csv(index=False))
+    frame = pd.read_csv(REPORT, dtype=str).fillna("")
+    frame["status"] = frame["status"].astype(str)
     failures = frame[frame["status"] != "ok"]
     failures.to_csv(REPORT.with_name("validation_failures.csv"), index=False, encoding="utf-8-sig")
-    print(f"ok {int((frame['status']=='ok').sum())} / {len(frame)}", flush=True)
+    current = frame["code_sha256"].eq(code_fingerprint()) & frame["dictionary_sha256"].eq(dictionary_fingerprint())
+    print(f"current ok {int((current & frame['status'].eq('ok')).sum())} / {int(current.sum())}; total saved {len(frame)}", flush=True)
     print(REPORT, flush=True)
 
 

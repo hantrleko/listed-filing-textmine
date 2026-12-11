@@ -8,6 +8,7 @@ data/text/
 data/output/
 data/cache/
 data/workspace/
+data/workspace.lock
 data/validation/raw/
 data/validation/text/
 data/validation/output/

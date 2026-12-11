@@ -9,13 +9,17 @@ from pathlib import Path
 from filingtext.config import WORKSPACE_OUT, WORKSPACE_RAW, WORKSPACE_TEXT
 from filingtext.pipeline import run
 from filingtext.sources import download_cninfo, download_edgar
+from filingtext.storage import atomic_write, file_lock
 
 LARGE_BATCH = 24
 WEB_HARD_CAP = 200
 
 
 def parse_codes(raw: str) -> list[str]:
-    return [item.strip() for item in re.split(r"[,，;\s]+", raw) if item.strip()]
+    chosen = list(dict.fromkeys(item.strip() for item in re.split(r"[,，;\s]+", raw) if item.strip()))
+    if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,19}", code) for code in chosen):
+        raise ValueError("代码只能包含字母、数字、点和连字符。")
+    return chosen
 
 
 def build_from_codes(
@@ -29,6 +33,14 @@ def build_from_codes(
     confirm_large: bool = False,
     on_event=None,
 ) -> dict:
+    with file_lock(WORKSPACE_RAW.parent.parent / "workspace.lock", timeout=0):
+        return _build_from_codes(market, codes, start, end, edgar_contact, forms, max_filings, confirm_large, on_event)
+
+
+def _build_from_codes(
+    market, codes, start, end, edgar_contact="", forms=None,
+    max_filings=None, confirm_large=False, on_event=None,
+) -> dict:
     market = market.upper()
     chosen = parse_codes(codes)
     if not chosen:
@@ -37,7 +49,9 @@ def build_from_codes(
     if end < start:
         raise ValueError("结束年需要大于或等于起始年。")
     form_list = forms or (["10-K"] if market == "US" else ["annual"])
-    estimate = len(chosen) * (end - start + 1) * max(1, len(form_list) if market == "US" else 1)
+    if market not in {"CN", "US"}:
+        raise ValueError("market 必须为 CN 或 US")
+    estimate = len(chosen) * (end - start + 1) * sum(3 if form.upper().startswith("10-Q") else 1 for form in form_list)
     if estimate > WEB_HARD_CAP:
         raise ValueError(
             f"这次大约会下载 {estimate} 份，网页任务最多 {WEB_HARD_CAP} 份。请用 scripts/build_factor_panel.py。"
@@ -66,7 +80,7 @@ def build_from_codes(
                 os.environ["EDGAR_USER_AGENT"] = previous
     if not saved:
         raise RuntimeError("没有下载到符合条件的年报或 10-K/10-Q。")
-    result = refresh_workspace(on_event=on_event)
+    result = run(WORKSPACE_RAW, WORKSPACE_OUT, text_dir=WORKSPACE_TEXT, on_event=on_event)
     result["downloaded"] = saved
     if on_event:
         on_event({"stage": "完成", "detail": f"下载 {len(saved)} 份", "state": "ok"})
@@ -74,21 +88,35 @@ def build_from_codes(
 
 
 def save_upload(filename: str, data: bytes) -> Path:
-    WORKSPACE_RAW.mkdir(parents=True, exist_ok=True)
-    dest = WORKSPACE_RAW / Path(filename).name
-    dest.write_bytes(data)
-    return dest
+    from filingtext.jobs import active_job
+    if active_job():
+        raise RuntimeError("后台任务仍在运行，暂不能上传。")
+    with file_lock(WORKSPACE_RAW.parent.parent / "workspace.lock", timeout=0):
+        WORKSPACE_RAW.mkdir(parents=True, exist_ok=True)
+        dest = WORKSPACE_RAW / Path(filename).name
+        if dest.suffix.lower() not in {".pdf", ".htm", ".html", ".txt"}:
+            raise ValueError("只支持 PDF、HTML 和 TXT")
+        if dest.exists() and dest.read_bytes() != data:
+            import hashlib
+            dest = dest.with_name(f"{dest.stem}_{hashlib.sha256(data).hexdigest()[:12]}{dest.suffix}")
+        atomic_write(dest, data)
+        return dest
 
 
 def refresh_workspace(on_event=None) -> dict:
     if not WORKSPACE_RAW.exists() or not any(WORKSPACE_RAW.iterdir()):
         raise FileNotFoundError("我的面板里还没有文件。")
-    return run(WORKSPACE_RAW, WORKSPACE_OUT, text_dir=WORKSPACE_TEXT, on_event=on_event)
+    with file_lock(WORKSPACE_RAW.parent.parent / "workspace.lock", timeout=0):
+        return run(WORKSPACE_RAW, WORKSPACE_OUT, text_dir=WORKSPACE_TEXT, on_event=on_event)
 
 
 def reset_workspace() -> None:
     import shutil
 
-    root = WORKSPACE_RAW.parent
-    if root.exists():
-        shutil.rmtree(root)
+    from filingtext.jobs import active_job
+    if active_job():
+        raise RuntimeError("后台任务仍在运行，请先取消并等待结束，再清空面板。")
+    with file_lock(WORKSPACE_RAW.parent.parent / "workspace.lock", timeout=0):
+        root = WORKSPACE_RAW.parent
+        if root.exists():
+            shutil.rmtree(root)

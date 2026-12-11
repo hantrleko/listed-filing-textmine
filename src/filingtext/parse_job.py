@@ -13,6 +13,8 @@ from filingtext.config import DEFAULT_SECTIONS, MIN_COMPARE_TOKENS, MIN_FOUND_CH
 from filingtext.extract import read_filing
 from filingtext.features import score_document
 from filingtext.lexicon import DICTIONARY_VERSION
+from filingtext.identity import enrich_identity, iso_date
+from filingtext.provenance import dictionary_fingerprint
 from filingtext.pit import pit_dates
 from filingtext.quality import apply_record_quality
 from filingtext.sections import CN_BARE_TITLES, split_sections
@@ -28,7 +30,7 @@ _FILENAME = re.compile(
 def parse_path(job: dict) -> list[dict]:
     path = Path(job["path"])
     try:
-        text = normalize(read_filing(path))
+        text = normalize(read_filing(path, ocr=bool(job.get("ocr")), ocr_lang=job.get("ocr_lang") or "chi_sim+eng"))
         return parse_text(text, {**job, "path": str(path), "source_sha1": _sha1_file(path)})
     except Exception as exc:
         log.exception("解析失败 %s", path)
@@ -64,7 +66,7 @@ def parse_text(text: str, meta: dict) -> list[dict]:
     filing_date = str(meta.get("filing_date") or "")
     announce_date, available_date = pit_dates(filing_date)
     if meta.get("available_date"):
-        available_date = str(meta.get("available_date"))
+        available_date = iso_date(meta.get("available_date"))
     if meta.get("announce_date"):
         announce_date = str(meta.get("announce_date"))
     quarter = _fiscal_quarter(report_type)
@@ -91,7 +93,11 @@ def parse_text(text: str, meta: dict) -> list[dict]:
                 "filing_date": filing_date,
                 "announce_date": announce_date,
                 "available_date": available_date,
-                "fiscal_quarter": quarter,
+                "fiscal_quarter": meta.get("fiscal_quarter") or quarter,
+                "report_date": meta.get("report_date") or filename_meta.get("report_date") or "",
+                "fiscal_year_end": meta.get("fiscal_year_end") or "1231",
+                "accession": meta.get("accession") or "",
+                "filing_role": meta.get("filing_role") or ("restated" if "restated" in path.stem.lower() else ""),
                 "source_url": meta.get("source_url") or "",
                 "source_sha1": meta.get("source_sha1") or _sha1_file(path),
                 "exchange": meta.get("exchange") or "",
@@ -126,11 +132,15 @@ def parse_filename(path: Path) -> dict:
     matched = _FILENAME.search(path.stem)
     if not matched:
         return {}
-    return {
+    result = {
         "ticker": matched.group("ticker"),
         "fiscal_year": int(matched.group("year")),
         "kind": matched.group("kind") or "",
     }
+    period = re.search(r"(?<!\d)(20\d{2}-\d{2}-\d{2})(?!\d)", path.stem[matched.end():])
+    if period:
+        result["report_date"] = iso_date(period.group(1))
+    return result
 
 
 def sniff_year(text: str, market: str) -> int | None:
@@ -200,8 +210,14 @@ def _base_record(meta: dict, section: str, found: int, error: str) -> dict:
     year = meta.get("fiscal_year")
     year_label = str(year) if year else "NA"
     report_type = meta.get("report_type") or ("annual" if market == "CN" else "10-K")
+    meta = enrich_identity({**meta, **ids, "market": market, "report_type": report_type})
+    year = meta.get("fiscal_year")
+    year_label = str(year) if year else "NA"
     return {
-        "doc_id": f"{market}_{ticker}_{year_label}_{report_type}_{section}",
+        "doc_id": f"{market}_{ticker}_{year_label}_{str(report_type).replace('/', '')}_{section}_{meta['version_id']}",
+        **{key: meta[key] for key in ("report_date", "report_family", "report_id", "version_id", "filing_role", "accession")},
+        "dictionary_sha256": dictionary_fingerprint(),
+        "corpus_mode": "",
         "market": market,
         "ticker": ticker,
         "stkcd": ids["stkcd"],
@@ -219,10 +235,10 @@ def _base_record(meta: dict, section: str, found: int, error: str) -> dict:
         "filing_date": meta.get("filing_date") or "",
         "announce_date": meta.get("announce_date") or meta.get("filing_date") or "",
         "available_date": meta.get("available_date") or meta.get("filing_date") or "",
-        "fiscal_quarter": meta.get("fiscal_quarter") if meta.get("fiscal_quarter") not in ("", None) else _fiscal_quarter(str(report_type)),
+        "fiscal_quarter": meta.get("fiscal_quarter"),
         "section_title": "",
         "match_method": "",
-        "pit_ready": int(bool(meta.get("available_date") or meta.get("filing_date"))),
+        "pit_ready": int(bool(iso_date(meta.get("available_date") or meta.get("filing_date"))) and bool(meta.get("fiscal_quarter"))),
         "source_url": meta.get("source_url") or "",
         "source_sha1": meta.get("source_sha1") or "",
         "exchange": meta.get("exchange") or "",

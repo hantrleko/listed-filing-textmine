@@ -1,13 +1,13 @@
 # 上市公司非结构化文本挖掘与学术特征提取引擎
 
-把 A 股年报、美股 10-K/10-Q 切成 MD&A / 风险因素，并导出公司-年度面板（Parquet、Stata、DuckDB）。
+把 A 股年报、美股 10-K/10-Q 切成 MD&A / 风险因素，并导出报告披露版本面板（Parquet、Stata、DuckDB）。
 
 这是研究管线，不是投资建议。仓库里的词表是可编辑种子词。英文语气若要对齐 Loughran-McDonald，请自行放入官方主词典，不要把本仓库的种子词写成官方词表。
 
 ## 安装
 
 ```powershell
-cd F:\listed-filing-textmine
+cd listed-filing-textmine
 python -m venv .venv
 .\.venv\Scripts\activate
 pip install -e .
@@ -17,6 +17,13 @@ FinBERT 是可选项，不装也能跑词典法：
 
 ```powershell
 pip install -e ".[finbert]"
+```
+
+扫描件 OCR 也是可选项，需要本机安装 Tesseract 和语言包：
+
+```powershell
+pip install -e ".[ocr]"
+python scripts/batch_parse.py --input data/raw --output data/output --ocr --ocr-lang chi_sim+eng
 ```
 
 ## 在网页里做自己的表
@@ -33,14 +40,29 @@ python scripts/build_factor_panel.py --codes 600519,600276,600887 --start 2022 -
 
 `data/factor_panel/output/panel_factor.dta` 用因子工作台的主键：`ticker`、`fiscal_year`、`fiscal_quarter`、`available_date`。年报的 `fiscal_quarter` 为 4。`announce_date` / `filing_date` 为巨潮公告日；`available_date` 为公告日 T+1，与东财 `NOTICE_DATE` 对齐。不要用 `fiscal_year` 单独做时点对齐。`pit_ready=0` 表示没有公告日。文本过短、边界可疑、指引句或同比长度跳变时，每千词和语气比率为空，计数仍在。
 
-版本路线见 `CHANGELOG.md`。当前是 **0.9.6**。抓取改为后台任务，原文按 SHA1 缓存。语气净值和披露漂移可以按 `available_date` 接到因子工作台，走同一套中性化、保留样本和成本；截面不够时不算收益。本机只读接口是 `python -m filingtext.panel_api`。此前 **0.9.5** 换了正式用语词表，并给出种子词的一轮抽检。
+版本路线见 `CHANGELOG.md`。当前是 **0.10.0**。
+
+### 披露版本与历史时点
+
+每份报告用 `report_id`（市场、代码、报告期、报告类型）标识，每次披露用 `version_id` 标识。首次披露和修订稿都保留，`filing_role` 为 `initial` 或 `restated`。10-Q 的三个季度各占一行。
+
+- `panel_factor.parquet`：全部披露版本
+- `panel_factor_initial.parquet`：每份报告只留首次披露
+- `panel_factor_latest.parquet`：每份报告只留最新版本
+- `filingtext.panel.to_factor(frame, view="latest", as_of="2024-04-01")`：只取截止日已经可见的版本
+
+`--corpus-mode historical` 是默认值：TF-IDF 的文档频率、同比相似度和质量标记只用 `available_date` 当天及以前的文本。加入新一年的年报，不会改动历史行。`--corpus-mode descriptive` 用全样本，适合描述统计，`scripts/eval_text_factors.py` 会拒绝这种面板。没有公告日的行单独成组，`pit_ready=0`。
+
+每次导出先写入输出目录下的 `runs/<run_id>/`，完成后再复制到根目录，`CURRENT.json` 指向当前快照。`run_manifest.json` 记录 git 提交、代码与词表哈希、每个输入文件的哈希和依赖版本。解析结果按文件缓存在 `.parse_cache`，`--force` 强制重算。
 
 
 源码：https://github.com/hantrleko/listed-filing-textmine 。词典版本写在 `data_version` / 因子表的 `dictionary_version`。
 
-长表是一章一行。`panel_wide.dta` 是一行一个公司—年度：`mda_*` 与 `risk_*` 分开，A 股 `stkcd` 为 6 位字符串。A 股的 `risk` 取 MD&A 中风险小节到下一个同级标题之间的文字，没有这一标题时 `risk_found` 为 0。核对后确认没有这一节的，`section_status` 为 `absent`，每千词留空，不是强度 0。讨论章节结束之后的「风险管理」「风险因素」也不写入 `risk`。`regression_readiness.csv` 用同一套主键标明这年能不能把每千词放进回归。
+长表是一章一行。`panel_wide.dta` 是一行一个报告披露版本（`report_id + version_id`）：`mda_*` 与 `risk_*` 分开，A 股 `stkcd` 为 6 位字符串。A 股的 `risk` 取 MD&A 中风险小节到下一个同级标题之间的文字，没有这一标题时 `risk_found` 为 0。核对后确认没有这一节的，`section_status` 为 `absent`，每千词留空，不是强度 0。讨论章节结束之后的「风险管理」「风险因素」也不写入 `risk`。`regression_readiness.csv` 用同一套主键标明这年能不能把每千词放进回归。
 
 美股抓取要在页面里填写联系邮箱，只保存在本次会话。
+
+网页同一时间只运行一个后台任务，可以取消；失败、部分完成或心跳超过 5 分钟的任务可以恢复，已下载的文件会复用。任务运行时不能上传或清空面板，清空前需要勾选确认。看板的「面板时序」可以按披露版本和历史截止日筛选预览并下载因子 CSV。
 
 ## 先跑通示例面板
 
@@ -72,7 +94,8 @@ python scripts/batch_parse.py --input data/raw --workers 4 --output data/output
 - `--market CN|US|AUTO`
 - `--sections mda,risk`：A 股默认只取 `mda`；美股 10-K 默认 `mda` 与 `risk`
 - `--lm D:\LM\LoughranMcDonald_MasterDictionary.csv`：用官方主词典覆盖英文语气
-- `--finbert`：只对英文章节附加 FinBERT-tone 概率。长文按 800 字分块取均值，不是全文一次编码
+- `--finbert`：只对英文章节附加 FinBERT-tone 概率。全文按模型的 token 上限切块，三类概率按块长加权，`finbert_coverage` 为参与编码的文字占比。模型只在本地已有或首次使用时由 transformers 下载
+- `--corpus-mode historical|descriptive`、`--force`、`--ocr`、`--ocr-lang`
 
 多进程的解析函数在 `filingtext.parse_job`，不要把工人函数写进 `scripts/batch_parse.py`，否则 Windows 会反复启动自身。
 
@@ -86,7 +109,7 @@ $env:EDGAR_USER_AGENT = "YourName your.email@university.edu"
 python scripts/fetch_reports.py edgar --tickers AAPL --start 2022 --end 2024 --forms 10-K,10-Q --out data/raw
 ```
 
-下载结果会追加到该目录的 `manifest.csv`。请自行控制频率；脚本在请求之间留有间隔。
+下载结果会追加到该目录的 `manifest.csv`，写入时加锁。文件先核对大小、PDF 头尾或 HTML 内容，再原子写入；网络失败会重试。巨潮文件名带公告类别、日期和地址哈希，EDGAR 文件名带报告期和 accession，修订稿（10-K/A、10-Q/A）单独保存。请自行控制频率；脚本在请求之间留有间隔。
 
 ## 章节怎么切
 
@@ -120,7 +143,17 @@ python -m filingtext.panel_api --root data/workspace/output
 
 `/health`、`/panel/meta`、`/panel/factor.json` 和 `/panel/factor.parquet` 只绑定在 127.0.0.1。接口不返回章节正文。
 
-重复的公司-章节-年份保留正文字数更长的一条参与 TF-IDF 和同比，另一条 `is_duplicate=1`。
+同一披露版本的同一章节重复出现时，保留正文字数更长的一条参与 TF-IDF 和同比，另一条 `is_duplicate=1`。
+
+## 验收与人工标注
+
+```powershell
+python scripts/run_validation.py --offline --report data/validation/validation_0.10.0.csv
+python scripts/sample_lexicon_audit.py --panel data/output/panel.parquet --out data/audit/sample.csv
+python scripts/score_annotations.py --left a.csv --right b.csv --adjudications adj.csv --out data/audit/score.json
+```
+
+验收报告每行记录 `code_sha256`、`dictionary_sha256` 和 `source_sha256`，指纹与当前代码不一致时会重跑，`--force` 强制重跑。抽检样本按公司分成开发集和保留样本，`--out` 已存在时不覆盖。`score_annotations.py` 只对两人一致或已裁决的句子计分，并报告一致率和 Cohen's kappa。保留样本只用于评估，不用于扩词。
 
 词表在 `src/filingtext/lexicons/`。改完重新跑批处理即可，看板侧栏的临时词只影响当次高亮。
 

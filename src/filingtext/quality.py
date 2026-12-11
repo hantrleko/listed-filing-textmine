@@ -9,6 +9,7 @@ from pathlib import Path
 
 from filingtext.config import MIN_COMPARE_TOKENS
 from filingtext.sections import leaks_sibling_heading
+from filingtext.identity import available_key, iso_date, series_key
 
 _POINTER = re.compile(r"敬请投资者|详见本报告|请参阅|详见第[一二三四五六七八九十\d]+节")
 
@@ -97,20 +98,22 @@ def _load_absent() -> set[tuple[str, int, str]]:
 _ABSENT = _load_absent()
 
 
-def apply_yoy_quality(records: list[dict]) -> None:
+def apply_yoy_quality(records: list[dict], mode: str = "historical") -> None:
     """只把明显过短的年份标成跳变。正常的长章节不因为同组里有一年残缺而被丢掉。"""
     groups: dict[tuple[str, str], list[dict]] = {}
     for row in records:
         if row.get("found") and (row.get("n_tokens") or 0) > 0:
-            groups.setdefault((str(row.get("ticker")), str(row.get("section"))), []).append(row)
+            dated = bool(iso_date(row.get("available_date")) or iso_date(row.get("filing_date")))
+            groups.setdefault((*series_key(row), dated if mode == "historical" else None), []).append(row)
     for rows in groups.values():
         if len(rows) < 2:
             continue
-        long = [float(r["n_tokens"]) for r in rows if float(r["n_tokens"]) >= 1000]
-        if not long:
-            continue
-        base = statistics.median(long)
         for row in rows:
+            visible = rows if mode == "descriptive" else [r for r in rows if available_key(r) <= available_key(row) and r is not row]
+            long = [float(r["n_tokens"]) for r in visible if float(r["n_tokens"]) >= 1000]
+            if not long:
+                continue
+            base = statistics.median(long)
             tokens = float(row["n_tokens"])
             if tokens >= 1000 or tokens / base >= 0.25:
                 continue
@@ -123,7 +126,7 @@ def apply_yoy_quality(records: list[dict]) -> None:
                 _suppress_ratios(row)
 
 
-def apply_title_shift(records: list[dict]) -> None:
+def apply_title_shift(records: list[dict], mode: str = "historical") -> None:
     """同一公司已找到的风险标题不一致时，标出偏离多数标题的年份。
 
     没切到和已确认缺失的年份不参加比较。标记只说明标题换了，不改可比性。
@@ -137,17 +140,17 @@ def apply_title_shift(records: list[dict]) -> None:
         title = str(row.get("section_title") or "").strip()
         if not title:
             continue
-        groups.setdefault((str(row.get("ticker")), "risk"), []).append(row)
+        dated = bool(iso_date(row.get("available_date")) or iso_date(row.get("filing_date")))
+        groups.setdefault((*series_key(row), dated if mode == "historical" else None), []).append(row)
     for rows in groups.values():
-        titles = [str(row.get("section_title") or "").strip() for row in rows]
-        if len(set(titles)) < 2:
-            continue
-        counts: dict[str, int] = {}
-        for title in titles:
-            counts[title] = counts.get(title, 0) + 1
-        top = max(counts.values())
-        modes = {title for title, count in counts.items() if count == top}
-        for row, title in zip(rows, titles):
+        for row in rows:
+            visible = rows if mode == "descriptive" else [r for r in rows if available_key(r) <= available_key(row)]
+            titles = [str(r.get("section_title") or "").strip() for r in visible]
+            if len(set(titles)) < 2:
+                continue
+            counts = {title: titles.count(title) for title in set(titles)}
+            modes = {title for title, count in counts.items() if count == max(counts.values())}
+            title = str(row.get("section_title") or "").strip()
             if len(modes) == 1 and title in modes:
                 continue
             _append_flag(row, "title_shift")

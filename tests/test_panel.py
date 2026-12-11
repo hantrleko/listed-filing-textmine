@@ -125,6 +125,8 @@ def test_factor_key_uses_announcement_date_not_fiscal_year_end(tmp_path: Path):
     assert int(factor.loc[0, "fiscal_quarter"]) == 4
     assert factor.loc[0, "available_date"] == "2024-04-03"
     assert "mda_digital_per_k" in factor.columns
+    assert factor.loc[0, "board"] == "沪主板"
+    assert int(factor.loc[0, "risk_missing"]) == 0
 
 
 def test_readiness_separates_absent_short_and_outside():

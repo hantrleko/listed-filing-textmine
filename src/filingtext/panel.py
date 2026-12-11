@@ -114,6 +114,7 @@ FACTOR_COLUMNS = [
     "stkcd",
     "firm_name",
     "market",
+    "board",
     "source_url",
     "source_sha1",
     "dictionary_version",
@@ -133,6 +134,7 @@ FACTOR_COLUMNS = [
     "mda_disclosure_drift",
     "mda_new_sentence_share",
     "risk_found",
+    "risk_missing",
     "risk_comparable",
     "risk_n_tokens",
     "risk_digital_per_k",
@@ -342,8 +344,13 @@ def to_factor(frame: pd.DataFrame, view: str = "all", as_of: str | None = None) 
     """因子工作台主键：ticker、fiscal_year、fiscal_quarter、available_date。
 
     available_date 为公告日 T+1。fiscal_year 只表示报告期，不能单独拿来做时点对齐。
+    board 是板块（美股为 US），用于年份和板块固定效应。risk_missing=1 表示管理层讨论找到了、风险小节没找到。
     """
     wide = select_versions(to_wide(frame), view, as_of).rename(columns={"data_version": "dictionary_version"})
+    if len(wide):
+        from filingtext.robustness import add_research_columns
+
+        wide = add_research_columns(wide)
     for column in FACTOR_COLUMNS:
         if column not in wide.columns:
             wide[column] = pd.NA
@@ -433,7 +440,7 @@ def _export_panel(frame: pd.DataFrame, out_dir: str | Path) -> dict[str, Path]:
 
 def _to_stata(frame: pd.DataFrame, path: Path) -> None:
     out = frame.copy()
-    for column in ("stkcd", "ticker", "cik", "firm_name", "market", "available_date", "source_url", "source_sha1", "dictionary_version", "app_version"):
+    for column in ("stkcd", "ticker", "cik", "firm_name", "market", "board", "available_date", "source_url", "source_sha1", "dictionary_version", "app_version"):
         if column in out.columns:
             out[column] = out[column].fillna("").astype(str)
     for column in out.columns:
@@ -445,6 +452,7 @@ def _to_stata(frame: pd.DataFrame, path: Path) -> None:
             "cik",
             "firm_name",
             "market",
+            "board",
             "available_date",
             "source_url",
             "source_sha1",

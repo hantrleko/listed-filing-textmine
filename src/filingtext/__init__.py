@@ -1,6 +1,6 @@
 """上市公司年报/10-K 文本特征面板引擎。"""
 
-__version__ = "0.10.2"
+__version__ = "0.10.3"
 
 from filingtext.features import score_document
 from filingtext.sections import split_sections

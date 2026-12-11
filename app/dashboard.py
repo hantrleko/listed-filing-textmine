@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import streamlit as st
 
-st.set_page_config(page_title="年报文本特征引擎", layout="wide")
+st.set_page_config(page_title="EF Lab | 年报文本特征引擎", page_icon="📄", layout="wide", initial_sidebar_state="expanded")
 
+import os
 import sys
 import tempfile
 from collections import Counter
@@ -60,6 +61,77 @@ LABELS = {
 }
 
 
+LOGO = ROOT / "app" / "assets" / "eugene-finance-logo.jpg"
+CHANGELOG = ROOT / "CHANGELOG.md"
+LAB_URL = "https://eugenefinance.tech"
+REPO_URL = "https://github.com/hantrleko/listed-filing-textmine"
+BRAND_CSS = """
+<style>
+.brand h1 { margin: 0; color: #1f4e79; font-size: 1.65rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.25; }
+.brand .kicker { margin: 0 0 0.15rem; color: #5a6a7a; font-size: 0.72rem; letter-spacing: 0.16em; font-weight: 600; }
+.brand .subtitle { margin: 0.35rem 0 0; color: #5a6a7a; font-size: 0.92rem; }
+.site-footer { margin-top: 1.6rem; padding-top: 0.75rem; border-top: 1px solid #d5dee8; color: #5a6a7a; font-size: 0.82rem; }
+@media (max-width: 900px) { .brand h1 { font-size: 1.25rem; } }
+</style>
+"""
+
+
+def _render_brand() -> None:
+    st.markdown(BRAND_CSS, unsafe_allow_html=True)
+    logo_col, title_col = st.columns([1, 5], vertical_alignment="center")
+    with logo_col:
+        if LOGO.exists():
+            st.image(str(LOGO), width=112)
+    with title_col:
+        st.markdown(
+            f"""
+<div class="brand">
+  <p class="kicker">V{__version__} · EUGENE FINANCE</p>
+  <h1>EF Lab · 上市公司年报文本特征引擎</h1>
+  <p class="subtitle">Listed-Filing Text Mining for A-Shares and SEC Filings · 仅供学习与研究，不构成投资建议</p>
+</div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with st.expander("项目介绍", expanded=False):
+        st.markdown(
+            f"""
+**做什么。** 从巨潮资讯下载 A 股年报，从 SEC EDGAR 下载 10-K / 10-Q，切出管理层讨论与分析和风险小节，
+计算语气、ESG / 数智化 / 地缘主题词频、可读性和跨年披露漂移，输出可直接进回归的公司—年度面板（Parquet、Stata、DuckDB）。
+
+**研究口径。** 默认历史模式：IDF、同比和质量标记只用当时已经公告的文本；因子表按公告日 T+1 的 `available_date` 对齐，
+首次披露版和最新版分开导出。每次运行留快照，记录代码、词表和原文的哈希，结果可以复现。
+
+**怎么用。**
+- 「样本案例」：合成的银行、制造和 10-K 示例，演示切分、高亮、词云和面板时序。
+- 「我的面板」：填写证券代码和年份抓取年报，或上传已有文件，生成自己的面板并下载。
+  线上版的工作区所有访客共用，重新部署后会清空；正式研究请在本机运行，见 [项目 README]({REPO_URL})。
+
+**可靠性。** 管理层讨论在全 A 股分层抽样中找到 99%，换种子的留出样本 97.5%；风险小节约 80%–87%。
+这些数字是覆盖率和交叉核对一致率，尚未人工核验，不能当作准确率。详见「方法与诊断」。
+            """
+        )
+
+
+def _render_changelog() -> None:
+    if not CHANGELOG.exists():
+        return
+    import re
+
+    text = CHANGELOG.read_text(encoding="utf-8")
+    text = re.sub(r"^# .*\n", "", text, count=1)
+    text = re.sub(r"^## (\d)", r"#### V\1", text, flags=re.M)
+    with st.expander(f"版本记录 · 当前 V{__version__}", expanded=False):
+        st.markdown(text)
+
+
+def _render_footer() -> None:
+    st.markdown(
+        f'<p class="site-footer">Part of <a href="{LAB_URL}">EF Lab · eugenefinance.tech</a> · V{__version__} · '
+        f'<a href="{REPO_URL}">源码</a> · 仅供学习与研究，不构成投资建议。原文来自巨潮资讯和 SEC EDGAR 或你上传的文件。</p>',
+        unsafe_allow_html=True,
+    )
+
 def _synthetic_banner() -> None:
     st.markdown(
         """
@@ -96,11 +168,10 @@ def _render_source(row: dict | None) -> None:
 
 
 def main() -> None:
-    st.title("上市公司文本特征引擎")
-    st.caption(
-        "章节切分、词典命中高亮、词云和面板时序。语气词是可编辑种子词，不是 Loughran-McDonald 官方全表。"
-        " 源码与处理规则：[hantrleko/listed-filing-textmine](https://github.com/hantrleko/listed-filing-textmine)。"
-    )
+    if LOGO.exists():
+        st.sidebar.image(str(LOGO), width=148)
+    st.sidebar.caption(f"EF Lab · [eugenefinance.tech]({LAB_URL})")
+    _render_brand()
 
     mode = st.sidebar.radio("开始", ["样本案例"] if DEMO_ONLY else ["样本案例", "我的面板"], horizontal=True)
     if DEMO_ONLY:
@@ -159,6 +230,8 @@ def main() -> None:
         _render_method(anchors if raw else [], parsed if raw else [])
     with tabs[3]:
         _render_panel(panel_dir, fallback=sample_frame if mode == "样本案例" else None)
+    _render_changelog()
+    _render_footer()
 
 
 @st.cache_data(show_spinner=False)
@@ -773,6 +846,8 @@ def _render_job_status() -> None:
 
 def _workspace_page() -> tuple[str, str, str, dict]:
     st.subheader("我的面板")
+    if os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_PROJECT_ID"):
+        st.warning("线上版的我的面板所有访客共用：别人能看到、也能清空这里的数据，重新部署后会清空。正式研究请在本机运行。")
     st.caption("代码和年份会放进后台任务再解析。上传的文件会进入同一张表。样本案例的数字不会被这里改掉。任务状态写在本机，刷新页面还能看到。单次网页任务超过 24 份需要确认，超过 200 份改用 scripts/build_factor_panel.py。已下载过的原文按 SHA1 缓存，同一地址不再重复请求。")
     action = st.radio("加入文件", ["按代码和年份抓取", "上传已有文件"], horizontal=True)
     if action == "按代码和年份抓取":

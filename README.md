@@ -32,7 +32,7 @@ python scripts/batch_parse.py --input data/raw --output data/output --ocr --ocr-
 streamlit run app/dashboard.py
 ```
 
-设置环境变量 `FILINGTEXT_DEMO_ONLY=1` 时只显示样本案例和下载，公开部署用这一模式。
+设置环境变量 `FILINGTEXT_DEMO_ONLY=1` 时只显示样本案例和下载。目前线上版保留「我的面板」，工作区所有访客共用，重新部署后清空。
 
 左侧「我的面板」可以按代码和年份抓取，或上传已有 PDF / HTML。结果写到 `data/workspace/output/`，不会改样本案例里的数字。抓取在后台跑，刷新页面还能看到进度。超过 24 份需要确认，超过 200 份用下面的脚本。已下载的原文按 SHA1 留在 `data/cache/originals/`。
 
@@ -42,7 +42,7 @@ python scripts/build_factor_panel.py --codes 600519,600276,600887 --start 2022 -
 
 `data/factor_panel/output/panel_factor.dta` 用因子工作台的主键：`ticker`、`fiscal_year`、`fiscal_quarter`、`available_date`。年报的 `fiscal_quarter` 为 4。`announce_date` / `filing_date` 为巨潮公告日；`available_date` 为公告日 T+1，与东财 `NOTICE_DATE` 对齐。不要用 `fiscal_year` 单独做时点对齐。`pit_ready=0` 表示没有公告日。文本过短、边界可疑、指引句或同比长度跳变时，每千词和语气比率为空，计数仍在。
 
-版本路线见 `CHANGELOG.md`。当前是 **0.10.1**。
+版本路线见 `CHANGELOG.md`。当前是 **0.10.3**。网页底部的「版本记录」显示同一份日志。
 
 ### 披露版本与历史时点
 

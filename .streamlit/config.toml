@@ -3,6 +3,18 @@ headless = true
 enableCORS = false
 enableXsrfProtection = false
 fileWatcherType = "none"
+enableStaticServing = true
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+font = "SourceHanSansCN, sans-serif"
+headingFont = "SourceHanSansCN, sans-serif"
+
+# 网页统一用打包的思源黑体（GB2312 加项目里出现的字），访客电脑上没有中文字体或按日文字形回退时也不会混字。
+[[theme.fontFaces]]
+family = "SourceHanSansCN"
+url = "app/static/SourceHanSansCN-Regular-subset.woff2"
+weight = 400
+style = "normal"

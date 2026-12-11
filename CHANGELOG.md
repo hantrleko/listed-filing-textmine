@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.4
+
+- 网页统一使用打包的思源黑体（`app/static/`，GB2312 加项目里出现的字，约 1.5 MB 的 woff2）。访客电脑按日文字形或其他字体回退时，标题里不再混用两种字形。
+- Railway 部署配置从已弃用的 `railway.toml` 迁到 `.railway/railway.ts`。启动命令不变，服务变量不由配置文件管理。改配置后运行 `railway config plan` 预览、`railway config apply` 生效，SDK 装在 `.railway/` 下（`npm install --prefix .railway`）。
+
 ## 0.10.3
 
 - 网页加上 EF Lab（Eugene Finance）的 logo、品牌标题、项目介绍和页脚，样式与 A 股事件研究一致。
